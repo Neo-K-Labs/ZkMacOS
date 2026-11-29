@@ -9,7 +9,7 @@
   },
   "chobby": {
     "url": "https://github.com/smallketchup82/Chobby.git",
-    "revision": "d8ab267caa6aac7fb54e2724a632abdc665cb191",
+    "revision": "9ba0503c7584a1f435974d9e39b6806069b49d8e",
     "branch": "macos-port"
   },
   "infrastructure": {
