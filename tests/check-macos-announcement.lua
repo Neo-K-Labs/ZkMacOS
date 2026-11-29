@@ -8,16 +8,30 @@ Spring = {
 }
 WG = {}
 
+local defaultChoices = {MacAnnounceChat = "Off", MacAnnounceMarker = "On"}
+local defaultsFile = assert(io.open("app/defaults/springsettings.cfg"))
+for line in defaultsFile:lines() do
+	local key, value = line:match("^(MacAnnounce%w+) = (%d+)$")
+	if key then
+		config[key] = tonumber(value)
+	end
+end
+defaultsFile:close()
+for key, choice in pairs(defaultChoices) do
+	assert(config[key] == (choice == "On" and 1 or 0), "unexpected bundled default for " .. key)
+end
+config = {}
+
 for _, platform in ipairs({"MacOS", "MacOSX", "Windows", "Linux"}) do
 	Platform = {osFamily = platform}
 	local settings, names, defaults = dofile("external/chobby/LuaMenu/configs/gameConfig/zk/settingsMenu.lua")
-	for _, key in ipairs({"MacAnnounceChat", "MacAnnounceMarker"}) do
+	for key, defaultChoice in pairs(defaultChoices) do
 		if platform == "MacOS" or platform == "MacOSX" then
 			local setting = assert(names[key])
-			assert(defaults[key] == "On")
+			assert(defaults[key] == defaultChoice)
 			assert(settings[2].name == "Game")
 			assert(settings[2].settings[1] == setting or settings[2].settings[2] == setting)
-			assert(settings[2].presets[1].settings[key] == "On")
+			assert(settings[2].presets[1].settings[key] == defaultChoice)
 			for _, choice in ipairs({"Off", "On"}) do
 				setting.optionNames[choice].applyFunction()
 				assert(config[key] == (choice == "On" and 1 or 0))
@@ -91,8 +105,7 @@ local state, w = loadGame()
 w:GameFrame(0)
 assert(#state.chat == 0 and #state.markers == 0 and not state.removed)
 w:GameStart()
-assert(#state.chat == 1 and #state.markers == 0)
-assert(state.chat[1] == "say Playing on ZkMacOS; sorry if technical issues disconnect me.")
+assert(#state.chat == 0 and #state.markers == 0)
 w:GameFrame(1)
 assert(#state.markers == 0 and not state.removed)
 -- The game clears start markers on frame 4; ours must survive that cleanup.
@@ -105,10 +118,10 @@ w:GameFrame(31)
 assert(#state.markers == 1 and state.removed)
 local marker = state.markers[1]
 assert(marker[1] == 110 and marker[2] == 42 and marker[3] == 220)
-assert(marker[4] == "Playing on ZkMacOS" and marker[5] == false, "marker must be shared")
+assert(marker[4] == "Playing on MacOS" and marker[5] == false, "marker must be shared and show the platform")
 w:GameStart()
 w:GameFrame(46)
-assert(#state.chat == 1 and #state.markers == 1, "announce once per game")
+assert(#state.chat == 0 and #state.markers == 1, "mark once per game")
 
 -- Each toggle works independently, and a new game announces again.
 for chat = 0, 1 do
@@ -119,6 +132,9 @@ for chat = 0, 1 do
 		w:GameFrame(1)
 		w:GameFrame(31)
 		assert(#state.chat == chat and #state.markers == markerEnabled)
+		if chat == 1 then
+			assert(state.chat[1] == "say Playing on ZkMacOS; sorry if technical issues disconnect me.")
+		end
 	end
 end
 config = {}
@@ -142,4 +158,4 @@ Spring.GetSpectatingState = function() return true end
 w:GameStart()
 assert(#state.chat == 0 and #state.markers == 0)
 
-print("PASS: Game-tab toggles default on; announcements wait for game start, respect both toggles, mark the owned commander, and skip spectators, replays and midgame reloads")
+print("PASS: Game-start chat is opt-in; the shared MacOS marker defaults on, marks the owned commander, and skips spectators, replays and midgame reloads")

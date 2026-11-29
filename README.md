@@ -33,7 +33,7 @@ or newer**.
 | Experimental DisplayLink pacing | A live on/off graphics setting for display-driven frame pacing; off by default because a general improvement has not been established. |
 | Optional notchful fullscreen | Covers the camera-housing area and adapts the resource bar to the active notch; ordinary fullscreen/windowed layouts remain available. |
 | Native in-app updates | Sparkle verifies signed updates hosted on GitHub and defers installation until the game exits. |
-| Configurable start announcements | Separate toggles for an all-chat ZkMacOS notice and a shared marker at your commander's spawn. |
+| Configurable start announcements | The all-chat ZkMacOS notice is opt-in. A shared “Playing on MacOS” marker at your commander's spawn is enabled by default. |
 | Optional macOS-port reporting | A Telemetry tab with automatic crash/error controls, optional attachments, manual bug reports and a restart-required master switch. Development builds never upload to Sentry. |
 
 This keeps Zero-K's own Chobby lobby, multiplayer, spectating, downloads, and AI
