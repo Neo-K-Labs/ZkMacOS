@@ -202,3 +202,13 @@ jobs:
     uses: ./.github/workflows/update-homebrew.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
+
+  scan-release:
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/scan-release.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets:
+      VIRUSTOTAL_API_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
