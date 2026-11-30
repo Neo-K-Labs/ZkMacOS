@@ -82,8 +82,8 @@ nonisolated enum ZeroKCompatibility {
 
     static func fetchRequirements(chobbyRevision: String) async throws -> Requirements {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 6
-        configuration.timeoutIntervalForResource = 8
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 30
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
