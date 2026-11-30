@@ -52,7 +52,9 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     private var process: Process?
     private var startedSteam: NSRunningApplication?
     private var handledStartup = false
+    private var lastCompatibleCheck: ContinuousClock.Instant?
     private var acknowledgedStartupNotices = false
+    private var showedAnnouncementOverrideWarning = false
     private var gameTimer: Timer?
     private var recoveryTimer: Timer?
     private var reportTimer: Timer?
@@ -220,6 +222,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     @discardableResult
     func checkCompatibility() async -> Bool {
         guard compatibility != .checking else { return false }
+        lastCompatibleCheck = nil
         guard let game else {
             #if ZKMACOS_PACKAGED
             compatibility = .unavailable("The bundled Zero-K engine is missing. Reinstall ZkMacOS.")
@@ -245,10 +248,11 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             let latest = try await fetchRequirements(baseline.chobby.upstreamBase)
             let mismatches = baseline.mismatches(with: latest)
             compatibility = mismatches.isEmpty ? .ready : .outdated(mismatches)
+            if mismatches.isEmpty { lastCompatibleCheck = .now }
             setRecoverySchedule(active: !mismatches.isEmpty)
             return mismatches.isEmpty
         } catch {
-            compatibility = .unavailable("Couldn’t verify the current Zero-K versions. Check your connection and try again.")
+            compatibility = .unavailable("Couldn’t verify the current engine and game versions with the Zero-K lobby. Try again.")
             setRecoverySchedule(active: true)
             return false
         }
@@ -293,9 +297,15 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             launching = false
             refreshGameState()
         }
-        guard await checkCompatibility(), let game, !installingUpdate else { return false }
+        if lastCompatibleCheck.map({ $0.duration(to: .now) < .seconds(30) }) != true {
+            guard await checkCompatibility() else { return false }
+        }
+        guard let game, !installingUpdate else { return false }
         guard try acknowledgeStartupNotices(for: game) else { return false }
         try game.prepare()
+        if let localWidget = try game.migrateAnnouncementWidget(), !showedAnnouncementOverrideWarning {
+            showAnnouncementOverrideWarning(localWidget)
+        }
         try game.migrateMapCacheLimit()
         try game.clearStreamedMaps()
         if isOnBattery() { showBatteryWarning() }
@@ -375,6 +385,17 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         alert.alertStyle = .warning
         alert.messageText = "You’re playing on battery power"
         alert.informativeText = "Zero-K can run much slower on battery power and drain your battery quickly. We strongly recommend plugging in your Mac while playing."
+        alert.addButton(withTitle: "OK")
+        NSApplication.shared.activate()
+        alert.runModal()
+    }
+
+    private func showAnnouncementOverrideWarning(_ widget: URL) {
+        showedAnnouncementOverrideWarning = true
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Local start message widget takes precedence"
+        alert.informativeText = "This widget can override Start Messages settings. To use the launcher settings, move it out of LuaUI/Widgets.\n\n\(widget.path)"
         alert.addButton(withTitle: "OK")
         NSApplication.shared.activate()
         alert.runModal()

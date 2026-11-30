@@ -41,11 +41,14 @@ nonisolated enum ZeroKCompatibility {
             if isAtLeast(recoil.engineVersion, latest.engine) != true {
                 components.append("engine")
             }
+            let stableGameIsCurrent = latest.stableGame.flatMap {
+                isAtLeast(chobby.supportedGameVersion, $0, prefix: "Zero-K v")
+            }
             if isAtLeast(chobby.supportedGameVersion, latest.lobbyGame, prefix: "Zero-K v") != true
-                || isAtLeast(chobby.supportedGameVersion, latest.stableGame, prefix: "Zero-K v") != true {
+                || stableGameIsCurrent == false {
                 components.append("game")
             }
-            if !latest.chobbyIsCurrent {
+            if latest.chobbyIsCurrent == false {
                 components.append("Chobby")
             }
             return components
@@ -55,8 +58,8 @@ nonisolated enum ZeroKCompatibility {
     struct Requirements: Sendable {
         let engine: String
         let lobbyGame: String
-        let stableGame: String
-        let chobbyIsCurrent: Bool
+        let stableGame: String?
+        let chobbyIsCurrent: Bool?
     }
 
     struct Welcome: Decodable {
@@ -82,21 +85,34 @@ nonisolated enum ZeroKCompatibility {
 
     static func fetchRequirements(chobbyRevision: String) async throws -> Requirements {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 30
+        configuration.timeoutIntervalForRequest = 6
+        configuration.timeoutIntervalForResource = 8
         let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
+        // Bound the full HTTP check, including the GitHub request after Rapid.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(9))
+        let stopRequests = Task {
+            try await ContinuousClock().sleep(until: deadline, tolerance: .zero)
+            session.invalidateAndCancel()
+        }
+        defer {
+            stopRequests.cancel()
+            session.invalidateAndCancel()
+        }
 
         async let lobby = WelcomeConnection.read()
-        async let game = fetchRapidRelease("zk", session: session)
-        async let chobby = fetchRapidRelease("zkmenu", checking: chobbyRevision, session: session)
-        let (welcome, gameRelease, chobbyRelease) = try await (lobby, game, chobby)
-        guard !chobbyRelease.revisions.isEmpty else { throw CheckError.invalidResponse }
-        return Requirements(
+        async let game = try? fetchRapidRelease("zk", session: session)
+        async let chobby = try? checkChobby(chobbyRevision, session: session)
+        let welcome = try await lobby
+        return await Requirements(
             engine: welcome.engine, lobbyGame: welcome.game,
-            stableGame: gameRelease.name,
-            chobbyIsCurrent: try await chobbyIsCurrent(chobbyRevision, stable: chobbyRelease, session: session)
+            stableGame: game?.name, chobbyIsCurrent: chobby
         )
+    }
+
+    private static func checkChobby(_ revision: String, session: URLSession) async throws -> Bool {
+        let stable = try await fetchRapidRelease("zkmenu", checking: revision, session: session)
+        guard !stable.revisions.isEmpty else { throw CheckError.invalidResponse }
+        return try await chobbyIsCurrent(revision, stable: stable, session: session)
     }
 
     private static func isAtLeast(_ local: String, _ minimum: String, prefix: String = "") -> Bool? {
@@ -128,6 +144,7 @@ nonisolated enum ZeroKCompatibility {
         guard revision.wholeMatch(of: #/[a-fA-F0-9]{40}/#) != nil else { throw CheckError.invalidResponse }
 
         // Rapid identifies the live package by commit. A build on top of that commit is current.
+        var comparedAll = true
         for base in stable.revisions.sorted() {
             guard base.wholeMatch(of: #/[a-fA-F0-9]{40}/#) != nil else { throw CheckError.invalidResponse }
             let url = URL(string: "https://api.github.com/repos/ZeroK-RTS/Chobby/compare/\(base)...\(revision)?per_page=1")!
@@ -135,10 +152,14 @@ nonisolated enum ZeroKCompatibility {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             let (data, response) = try await session.data(for: request)
             guard let status = (response as? HTTPURLResponse)?.statusCode else { throw CheckError.invalidResponse }
-            if status == 404 { continue }
+            if status == 404 {
+                comparedAll = false
+                continue
+            }
             guard status == 200 else { throw CheckError.invalidResponse }
             if try chobbyComparisonIsCurrent(data) { return true }
         }
+        guard comparedAll else { throw CheckError.invalidResponse }
         return false
     }
 

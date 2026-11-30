@@ -6,9 +6,11 @@ struct UpdateChecks {
         var engine = "2026.07.04"
         var checks = 0
 
-        func requirements() -> ZeroKCompatibility.Requirements {
+        func requirements(includeRapid: Bool = true) -> ZeroKCompatibility.Requirements {
             checks += 1
-            return .init(engine: engine, lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.14.10", chobbyIsCurrent: true)
+            return .init(engine: engine, lobbyGame: "Zero-K v1.14.10",
+                         stableGame: includeRapid ? "Zero-K v1.14.10" : nil,
+                         chobbyIsCurrent: includeRapid ? true : nil)
         }
 
         func updateEngine() { engine = "2026.10.01" }
@@ -111,6 +113,12 @@ struct UpdateChecks {
         precondition(bundled.mismatches(with: .init(
             engine: "2026.07.04", lobbyGame: "Zero-K v1.15", stableGame: "Zero-K v1.14.9", chobbyIsCurrent: false
         )) == ["game", "Chobby"])
+        precondition(bundled.mismatches(with: .init(
+            engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.15", chobbyIsCurrent: nil
+        )) == ["game"])
+        precondition(bundled.mismatches(with: .init(
+            engine: "2026.08.01", lobbyGame: "Zero-K v1.15", stableGame: nil, chobbyIsCurrent: nil
+        )) == ["engine", "game"])
         for (status, isCurrent) in [("ahead", true), ("identical", true), ("behind", false), ("diverged", false)] {
             let comparison = try ZeroKCompatibility.chobbyComparisonIsCurrent(Data("{\"status\":\"\(status)\"}".utf8))
             precondition(comparison == isCurrent)
@@ -131,11 +139,11 @@ struct UpdateChecks {
         let startup = await gate.checkCompatibility()
         precondition(startup && gate.compatibility == .ready)
         await feed.updateEngine()
-        let blocked = try await gate.play()
+        let blocked = await gate.checkCompatibility()
         precondition(!blocked && !gate.gameRunning && gate.compatibility == .outdated(["engine"]))
         precondition(gate.usesRecoverySchedule)
-        let checksAfterPlay = await feed.checks
-        precondition(checksAfterPlay == 2)
+        let checksAfterRetry = await feed.checks
+        precondition(checksAfterRetry == 2)
         precondition(!files.fileExists(atPath: data.appendingPathComponent("log/launcher.log").path))
         await feed.restoreEngine()
         let recovered = await gate.checkCompatibility()
@@ -161,7 +169,9 @@ struct UpdateChecks {
 
         var quits = 0
         preferences.set(true, forKey: GraphicalLauncher.Preference.closeOnGameExit.rawValue)
-        let launcher = GraphicalLauncher(fetchRequirements: compatible, preferences: preferences,
+        let lobbyOnlyFeed = VersionFeed()
+        let launcher = GraphicalLauncher(fetchRequirements: { _ in await lobbyOnlyFeed.requirements(includeRapid: false) },
+                                         preferences: preferences,
                                          isOnBattery: { false }, terminateLauncher: { quits += 1 })
         UserDefaults.standard.set(64, forKey: "maximumMapCacheSizeMiB")
         launcher.loadGameSettings()
@@ -235,8 +245,56 @@ struct UpdateChecks {
         let config = try String(contentsOf: data.appendingPathComponent("springsettings.cfg"), encoding: .utf8)
         precondition(config.contains("VSync = 1") && !config.contains("MacAnnounceChat"))
 
+        let widgetPath = "LuaUI/Widgets/gui_macos_announcement.lua"
+        let localWidget = data.appendingPathComponent(widgetPath)
+        let bundledWidget = game.resources.appendingPathComponent("data/" + widgetPath)
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("fixtures/legacy-macos-announcement.lua")
+        let legacyWidget = try String(contentsOf: fixture, encoding: .utf8)
+        try files.createDirectory(at: localWidget.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: bundledWidget.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(legacyWidget.utf8).write(to: localWidget)
+        precondition(try! game.migrateAnnouncementWidget() == nil && files.fileExists(atPath: localWidget.path))
+        try Data("-- Bundled widget\n".utf8).write(to: bundledWidget)
+
+        let customWidget = Data((legacyWidget + "-- My settings\n").utf8)
+        try customWidget.write(to: localWidget)
+        precondition(try! game.migrateAnnouncementWidget() == localWidget)
+        precondition(try! Data(contentsOf: localWidget) == customWidget)
+        try files.removeItem(at: localWidget)
+        try files.createSymbolicLink(at: localWidget, withDestinationURL: fixture)
+        precondition(try! game.migrateAnnouncementWidget() == localWidget)
+        precondition(try! files.destinationOfSymbolicLink(atPath: localWidget.path) == fixture.path)
+        try files.removeItem(at: localWidget)
+
+        // Chobby 9ba0503 shipped the same widget with two changes.
+        let laterWidget = legacyWidget
+            .replacingOccurrences(of: #"GetConfigInt("MacAnnounceChat", 1)"#, with: #"GetConfigInt("MacAnnounceChat", 0)"#)
+            .replacingOccurrences(of: #", "Playing on ZkMacOS", false)"#, with: #", "Playing on MacOS", false)"#)
+        try Data(laterWidget.utf8).write(to: localWidget)
+        precondition(try! game.migrateAnnouncementWidget() == nil && !files.fileExists(atPath: localWidget.path))
+        let backupDirectory = data.appendingPathComponent("migration-backup")
+        let initialBackups = try files.contentsOfDirectory(at: backupDirectory, includingPropertiesForKeys: nil)
+        precondition(initialBackups.count == 1 && (try! Data(contentsOf: initialBackups[0])) == Data(laterWidget.utf8))
+        try Data(legacyWidget.utf8).write(to: localWidget)
+        launcher.setAnnouncement(.chat, enabled: false)
+        launcher.setAnnouncement(.marker, enabled: true)
+        let messageSettings = data.appendingPathComponent("macos-start-messages.cfg")
+        let savedMessageSettings = try Data(contentsOf: messageSettings)
+
+        let lobbyOnlyCheck = await launcher.checkCompatibility()
+        precondition(lobbyOnlyCheck && launcher.compatibility == .ready && !launcher.usesRecoverySchedule)
         let launched = try await launcher.play()
         precondition(launched && launcher.gameRunning)
+        precondition(!files.fileExists(atPath: localWidget.path))
+        let backups = try files.contentsOfDirectory(at: backupDirectory, includingPropertiesForKeys: nil)
+        let backupContents = try Set(backups.map { try Data(contentsOf: $0) })
+        precondition(backupContents == [Data(legacyWidget.utf8), Data(laterWidget.utf8)])
+        precondition(try! Data(contentsOf: messageSettings) == savedMessageSettings)
+        precondition(try! game.migrateAnnouncementWidget() == nil)
+        precondition(try! files.contentsOfDirectory(atPath: backupDirectory.path).count == 2)
+        let checksAfterPlay = await lobbyOnlyFeed.checks
+        precondition(checksAfterPlay == 1, "Play should reuse a fresh successful check even when Rapid is unavailable")
         precondition(!launcher.canCleanGameFiles)
         let blockedCleanup = try launcher.cleanGameFiles(.deleteGameFiles)
         precondition(blockedCleanup == nil)

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -51,6 +52,37 @@ struct GameFiles {
                 try files.copyItem(at: file, to: destination)
             }
         }
+    }
+
+    // Returns the path of a local override that needs the player's attention.
+    func migrateAnnouncementWidget() throws -> URL? {
+        let path = "LuaUI/Widgets/gui_macos_announcement.lua"
+        let files = FileManager.default
+        guard files.fileExists(atPath: resources.appendingPathComponent("data/" + path).path) else { return nil }
+
+        let local = data.appendingPathComponent(path)
+        let attributes: URLResourceValues
+        do {
+            attributes = try local.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+              try dataDirectory("LuaUI", "Widgets") != nil else { return local }
+
+        // These shipped versions read the old engine settings and ignore the launcher.
+        let digest = SHA256.hash(data: try Data(contentsOf: local)).map { String(format: "%02x", $0) }.joined()
+        guard digest == "5e05c618ec11f4af940cf6220b73fdaa3bc863c752defddb115a4216d08adf8c" ||
+              digest == "3f5d5a5cf46681a16406e768f9e303ead0289d3446f92e64be1fcefa66f7cead" else { return local }
+
+        let backup = data.appendingPathComponent("migration-backup")
+        try files.createDirectory(at: backup, withIntermediateDirectories: true)
+        guard try dataDirectory("migration-backup") != nil else {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [NSURLErrorKey: backup])
+        }
+        let filename = "gui_macos_announcement-\(UUID().uuidString).lua"
+        try files.moveItem(at: local, to: backup.appendingPathComponent(filename))
+        return nil
     }
 
     var engineArguments: [String] {

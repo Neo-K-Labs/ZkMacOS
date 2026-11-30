@@ -46,11 +46,13 @@ The list describes the current source. Older published releases may not include
 every option. Optional rendering features do not guarantee higher FPS or lower
 power use.
 
-Production builds check the live lobby's engine and game versions and the stable
-Rapid game and Chobby releases at startup and when you press Play. The bundled
-versions must be at least as recent as the live requirements. Development builds
-skip these checks by default. Set `COMPAT_CHECK=true` or `COMPAT_CHECK=false` in
-the launch environment to override the default for either build.
+Production builds check the live lobby’s engine and game requirements at startup
+and reuse a successful check for 30 seconds when you press Play. The launcher
+also checks the stable Rapid game and Chobby releases within the same nine-second
+window. A confirmed version mismatch blocks Play. If Rapid or GitHub is
+unavailable, a compatible live lobby is enough to play. Development builds skip
+these checks by default. Set `COMPAT_CHECK=true` or `COMPAT_CHECK=false` in the
+launch environment to override the default for either build.
 
 Open `Zero-K.app` to reach the graphical launcher, where you can play or change
 game settings. `scripts/build-app.sh` packages the launcher and game together.
