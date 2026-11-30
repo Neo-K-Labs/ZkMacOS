@@ -80,6 +80,15 @@ struct UpdateChecks {
         setenv("ZKMACOS_PAYLOAD_APP", app.path, 1)
         setenv("ZKMACOS_DATA_DIR", data.path, 1)
         preferences.set(true, forKey: GraphicalLauncher.discordPromptSeenKey)
+        let gameFiles = GameFiles.locate()!
+        let (defaultProcess, defaultLog) = try gameFiles.makeProcess(engineOnly: false)
+        try defaultLog.close()
+        precondition(defaultProcess.environment?["ZEROK_FAST_CDN"] == "1")
+        try gameFiles.setGameSetting(.fastCDN, value: 0)
+        let (optedOutProcess, optedOutLog) = try gameFiles.makeProcess(engineOnly: false)
+        try optedOutLog.close()
+        precondition(optedOutProcess.environment?["ZEROK_FAST_CDN"] == "0")
+        try files.removeItem(at: data.appendingPathComponent("log/launcher.log"))
         let manifest = """
         zkmenu:git:chobby,hash,,Chobby v1.14
         zkmenu:stable,hash,,Chobby v1.14

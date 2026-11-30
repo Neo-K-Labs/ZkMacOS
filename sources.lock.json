@@ -9,13 +9,13 @@
   },
   "chobby": {
     "url": "https://github.com/smallketchup82/Chobby.git",
-    "revision": "7ec06dbac213e6f0d2b1bb443d4d2429481c805a",
+    "revision": "349bdb8bc67d0a0b7d6441ef2175b632b84d3d86",
     "branch": "macos-port",
     "upstream_base": "e0b6e2fe7f765c6c3078442526db8adc6c2336bb",
     "supported_game_version": "Zero-K v1.14.10.3"
   },
   "infrastructure": {
     "url": "https://github.com/smallketchup82/Zero-K-Infrastructure.git",
-    "revision": "807d2f671305d16bc77a7889dcee6d1017d27c07"
+    "revision": "4787045f5d47e56942f630c06ec10ddeba172347"
   }
 }

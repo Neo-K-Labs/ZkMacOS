@@ -68,6 +68,7 @@ struct GameFiles {
         environment["ZEROK_RESOURCE_DIR"] = resourceData
         environment["ZEROK_ENGINE_PATH"] = engine.path
         environment["ZEROK_CHOBBY_NAME"] = "Chobby macos-source"
+        environment["ZEROK_FAST_CDN"] = try gameSettings()[.fastCDN] == 1 ? "1" : "0"
         environment["SPRING_DATADIR"] = data.path + ":" + resourceData
         environment["SPRING_WRITEDIR"] = data.path
         environment["SPRING_ISOLATED"] = data.path
@@ -165,6 +166,7 @@ struct GameFiles {
         case zoomSpeed = "MacTrackpadZoomSpeed"
         case tiltSpeed = "MacTrackpadTiltSpeed"
         case streamMaps = "MacStreamMaps"
+        case fastCDN = "MacFastCDN"
         case mapCacheMiB = "MacMapCacheMiB"
         case mapCacheDays = "MacMapCacheDays"
         case disableTelemetry = "MacDisableAllTelemetry"
@@ -179,12 +181,12 @@ struct GameFiles {
             switch self {
             case .mapCacheMiB: 10 * 1024
             case .mapCacheDays: 90
-            case .retina, .trackpad, .automaticCrashReports: 1
+            case .retina, .trackpad, .fastCDN, .automaticCrashReports: 1
             default: isSensitivity ? 1 : 0
             }
         }
 
-        var needsRestart: Bool { self == .notch || self == .disableTelemetry }
+        var needsRestart: Bool { self == .notch || self == .fastCDN || self == .disableTelemetry }
 
         var isSensitivity: Bool {
             self == .panSpeed || self == .zoomSpeed || self == .tiltSpeed
