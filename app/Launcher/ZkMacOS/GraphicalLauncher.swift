@@ -38,6 +38,12 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     @Published private(set) var updatesAvailable = false
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticChecks = false
+    #if ZKMACOS_PACKAGED
+    @Published private(set) var startupUpdateMessage: String? =
+        Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") == nil ? nil : "Checking for updates…"
+    #else
+    let startupUpdateMessage: String? = nil
+    #endif
     @Published private(set) var announcesInChat = false
     @Published private(set) var marksStartLocation = true
     @Published private(set) var announcementWording: GameFiles.AnnouncementWording = .macOS
@@ -95,22 +101,18 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 
     #if ZKMACOS_PACKAGED
     private let updateRequestID = UUID().uuidString
-    private lazy var updaterController = SPUStandardUpdaterController(
-        startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+    private lazy var updater: SPUUpdater = {
+        let driver = LauncherUpdateDriver(hostBundle: .main, delegate: nil)
+        driver.automaticUpdatesEnabled = { [weak self] in self?.updater.automaticallyChecksForUpdates == true }
+        return SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
+    }()
     private var updateObservation: NSKeyValueObservation?
     private var automaticChecksObservation: NSKeyValueObservation?
-    private var recoveryUpdatePending = false
-    private var recoveryUpdateFound = false
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         umask(0o077)
         refreshGameState()
-        startReporting()
-        reportTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            DispatchQueue.main.async { self?.reporting?.scan() }
-        }
-        Task { await handleStartup() }
         if let game {
             DistributedNotificationCenter.default().addObserver(
                 self, selector: #selector(displaySettingApplied),
@@ -118,7 +120,32 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             )
         }
         #if ZKMACOS_PACKAGED
-        guard Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil else { return }
+        if startUpdater() { return }
+        #endif
+        finishStartingLauncher()
+    }
+
+    private func finishStartingLauncher() {
+        #if ZKMACOS_PACKAGED
+        startupUpdateMessage = nil
+        #endif
+        startReporting()
+        reportTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async { self?.reporting?.scan() }
+        }
+        Task { await handleStartup() }
+    }
+
+    #if ZKMACOS_PACKAGED
+    // Returns true when the launcher should wait for the startup update cycle.
+    private func startUpdater() -> Bool {
+        guard startupUpdateMessage != nil else { return false }
+        do {
+            try updater.start()
+        } catch {
+            NSLog("Couldn’t start Sparkle: %@", error.localizedDescription)
+            return false
+        }
         let notifications = DistributedNotificationCenter.default()
         notifications.addObserver(self, selector: #selector(checkForUpdates),
                                   name: Notification.Name("org.zerok.macos.checkForUpdates"), object: updateRequestID)
@@ -126,13 +153,12 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
                                   name: Notification.Name("org.zerok.macos.toggleAutomaticChecks"), object: updateRequestID)
         notifications.addObserver(self, selector: #selector(requestAutomaticChecks),
                                   name: Notification.Name("org.zerok.macos.requestAutomaticChecks"), object: updateRequestID)
-        updaterController.startUpdater()
         updatesAvailable = true
-        updateObservation = updaterController.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
+        updateObservation = updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
             let canCheck = updater.canCheckForUpdates
             DispatchQueue.main.async { self?.canCheckForUpdates = canCheck }
         }
-        automaticChecksObservation = updaterController.updater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak self] updater, _ in
+        automaticChecksObservation = updater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak self] updater, _ in
             let enabled = updater.automaticallyChecksForUpdates
             DispatchQueue.main.async {
                 guard let self, self.automaticChecks != enabled else { return }
@@ -140,8 +166,20 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             }
         }
         requestAutomaticChecks()
-        #endif
+        guard automaticChecks else { return false }
+        enableAutomaticDownloads()
+        updater.checkForUpdatesInBackground()
+        return !gameRunning
     }
+
+    private func enableAutomaticDownloads() {
+        // Sparkle 2.10 stores skipped releases here. Automatic checks must reconsider them.
+        for key in ["SUSkippedVersion", "SUSkippedMajorVersion", "SUSkippedMajorSubreleaseVersion"] {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        if !updater.automaticallyDownloadsUpdates { updater.automaticallyDownloadsUpdates = true }
+    }
+    #endif
 
     func applicationDidBecomeActive(_ notification: Notification) {
         refreshGameState()
@@ -274,21 +312,15 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             }
             recoveryTimer = timer
             RunLoop.main.add(timer, forMode: .common)
-            #if ZKMACOS_PACKAGED
-            requestRecoveryUpdateCheck()
-            #endif
         } else {
             recoveryTimer?.invalidate()
             recoveryTimer = nil
-            #if ZKMACOS_PACKAGED
-            recoveryUpdatePending = false
-            if updatesAvailable { updaterController.updater.resetUpdateCycle() }
-            #endif
         }
     }
 
     func play() async throws -> Bool {
-        guard !launching, !installingUpdate, pendingInstall == nil, compatibility != .checking else { return false }
+        guard startupUpdateMessage == nil, !launching, !installingUpdate, pendingInstall == nil,
+              compatibility != .checking else { return false }
         refreshGameState()
         guard !gameRunning else { return false }
 
@@ -312,6 +344,10 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 
         let steamLogin = enabled(.steamLogin)
         let steam = steamLogin && enabled(.startSteam) ? await startSteamIfNeeded() : nil
+        guard !installingUpdate else {
+            closeSteamIfRequested(steam)
+            return false
+        }
         var launchEnvironment = [
             "ZEROK_STEAM_LOGIN": steamLogin ? "1" : "0",
             "ZEROK_WAIT_FOR_STEAM": steam == nil ? "0" : "1"
@@ -553,15 +589,16 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 
     @objc func checkForUpdates() {
         #if ZKMACOS_PACKAGED
-        guard updatesAvailable, updaterController.updater.canCheckForUpdates else { return }
-        updaterController.checkForUpdates(nil)
+        guard startupUpdateMessage == nil, updatesAvailable, updater.canCheckForUpdates else { return }
+        updater.checkForUpdates()
         #endif
     }
 
     func setAutomaticChecks(_ enabled: Bool) {
         #if ZKMACOS_PACKAGED
         guard updatesAvailable else { return }
-        updaterController.updater.automaticallyChecksForUpdates = enabled
+        updater.automaticallyChecksForUpdates = enabled
+        if enabled { enableAutomaticDownloads() }
         requestAutomaticChecks()
         #endif
     }
@@ -641,25 +678,17 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 #if ZKMACOS_PACKAGED
 extension GraphicalLauncher: SPUUpdaterDelegate {
     private func requestRecoveryUpdateCheck() {
-        guard usesRecoverySchedule, updatesAvailable, !installingUpdate else { return }
-        let updater = updaterController.updater
-        recoveryUpdatePending = updater.sessionInProgress
-        guard !recoveryUpdatePending else { return }
-        recoveryUpdateFound = false
-        updater.checkForUpdateInformation()
+        guard usesRecoverySchedule, updatesAvailable, automaticChecks, !updater.sessionInProgress,
+              updater.lastUpdateCheckDate.map({ Date().timeIntervalSince($0) >= 5 * 60 }) ?? true else { return }
+        updater.checkForUpdatesInBackground()
     }
 
-    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-        // The recovery timer owns background checks until the live versions match.
-        if usesRecoverySchedule && updateCheck == .updatesInBackground {
-            throw NSError(domain: "org.zerok.macos.compatibility", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "The compatibility recovery schedule is active."
-            ])
-        }
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        if startupUpdateMessage != nil { startupUpdateMessage = "Downloading update…" }
     }
 
-    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        if usesRecoverySchedule { recoveryUpdateFound = true }
+    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
+        if startupUpdateMessage != nil { startupUpdateMessage = "Preparing update…" }
     }
 
     @objc private func toggleAutomaticChecks() {
@@ -667,15 +696,31 @@ extension GraphicalLauncher: SPUUpdaterDelegate {
     }
 
     @objc private func requestAutomaticChecks() {
-        automaticChecks = updaterController.updater.automaticallyChecksForUpdates
+        automaticChecks = updater.automaticallyChecksForUpdates
         DistributedNotificationCenter.default().postNotificationName(
             Notification.Name("org.zerok.macos.automaticChecksChanged"), object: updateRequestID,
             userInfo: ["enabled": automaticChecks], deliverImmediately: true)
     }
 
+    func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                 immediateInstallationBlock install: @escaping () -> Void) -> Bool {
+        if deferInstallationUntilGameExits(install) {
+            if startupUpdateMessage != nil { finishStartingLauncher() }
+        } else {
+            if startupUpdateMessage != nil { startupUpdateMessage = "Installing update…" }
+            install()
+        }
+        return true
+    }
+
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                  untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
-        guard deferInstallationUntilGameExits(installHandler) else { return false }
+        guard deferInstallationUntilGameExits(installHandler) else {
+            if startupUpdateMessage != nil { startupUpdateMessage = "Installing update…" }
+            return false
+        }
+        if startupUpdateMessage != nil { finishStartingLauncher() }
+        guard !updater.automaticallyChecksForUpdates else { return true }
         DispatchQueue.main.async { [weak self] in
             guard self?.pendingInstall != nil else { return }
             let alert = NSAlert()
@@ -690,13 +735,38 @@ extension GraphicalLauncher: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
         if error != nil, pendingInstall == nil { installingUpdate = false }
-        if usesRecoverySchedule && updateCheck == .updateInformation && recoveryUpdateFound && error == nil {
-            recoveryUpdatePending = false
-            // Bring up Sparkle’s install prompt only after a probe finds an update.
-            updater.checkForUpdates()
-        } else if recoveryUpdatePending {
-            requestRecoveryUpdateCheck()
+        if startupUpdateMessage != nil { finishStartingLauncher() }
+    }
+}
+
+private final class LauncherUpdateDriver: SPUStandardUserDriver {
+    var automaticUpdatesEnabled: () -> Bool = { false }
+    private var acceptedAutomatically = false
+
+    override func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState,
+                                  reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        acceptedAutomatically = automaticUpdatesEnabled() && !appcastItem.isInformationOnlyUpdate &&
+            appcastItem.signingValidationStatus != .failed
+        guard acceptedAutomatically else {
+            super.showUpdateFound(with: appcastItem, state: state, reply: reply)
+            return
         }
+
+        super.dismissUpdateInstallation()
+        reply(.install)
+    }
+
+    override func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        if !acceptedAutomatically { super.showDownloadInitiated(cancellation: cancellation) }
+    }
+
+    override func showDownloadDidStartExtractingUpdate() {
+        if !acceptedAutomatically { super.showDownloadDidStartExtractingUpdate() }
+    }
+
+    override func showReadyToInstallAndRelaunch() async -> SPUUserUpdateChoice {
+        if acceptedAutomatically { return .install }
+        return await super.showReadyToInstallAndRelaunch()
     }
 }
 #endif

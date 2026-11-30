@@ -32,7 +32,7 @@ or newer**.
 | Optional GPU resource sharing | Shares Mesa textures with MetalFX/Metal presentation; falls back to CPU transfers when unavailable. |
 | Experimental DisplayLink pacing | A live on/off graphics setting for display-driven frame pacing; off by default because a general improvement has not been established. |
 | Optional notchful fullscreen | Covers the camera-housing area and adapts the resource bar to the active notch; ordinary fullscreen/windowed layouts remain available. |
-| Native in-app updates | Sparkle verifies signed updates hosted on GitHub and defers installation until the game exits. |
+| Native in-app updates | Automatic updates are on by default. Sparkle checks at launch and hourly while open, verifies signed updates from GitHub, and defers installation while a game is running. |
 | Configurable start announcements | The all-chat ZkMacOS notice is opt-in. A shared “Playing on MacOS” marker at your commander's spawn is enabled by default. |
 | Optional macOS-port reporting | Shared crash and error preferences for the launcher and game, optional game attachments, and manual bug reports. Development builds never upload to Sentry. |
 

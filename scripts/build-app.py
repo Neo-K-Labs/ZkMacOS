@@ -127,7 +127,8 @@ info['CFBundleIconFile'] = 'Zero-K.icns'
 if public_key:
     info.update({'SUFeedURL': 'https://github.com/smallketchup82/ZkMacOS/releases/latest/download/appcast.xml',
                  'SUPublicEDKey': public_key, 'SUEnableAutomaticChecks': True,
-                 'SUAutomaticallyUpdate': False, 'SUVerifyUpdateBeforeExtraction': True,
+                 'SUAutomaticallyUpdate': True, 'SUScheduledCheckInterval': 3600,
+                 'SUVerifyUpdateBeforeExtraction': True,
                  'SURequireSignedFeed': True})
 (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
 for source, name in ((root / 'LICENSE', 'ZkMacOS-GPL.txt'),

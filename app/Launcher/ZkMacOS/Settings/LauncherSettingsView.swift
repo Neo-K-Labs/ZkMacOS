@@ -6,10 +6,20 @@ struct LauncherSettingsView: View {
         case general, game, telemetry, maintenance, about
     }
 
+    @EnvironmentObject private var launcher: GraphicalLauncher
     @Binding var selectedTab: SettingsTab
     @State private var showsAboutDance = false
 
     var body: some View {
+        if let message = launcher.startupUpdateMessage {
+            ProgressView(message)
+                .frame(width: 300, height: 110)
+        } else {
+            settingsTabs
+        }
+    }
+
+    private var settingsTabs: some View {
         TabView(selection: $selectedTab) {
             Tab("General", systemImage: "gearshape.fill", value: .general) {
                 GeneralSettingsView()

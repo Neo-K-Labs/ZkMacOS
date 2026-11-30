@@ -9,7 +9,7 @@
   },
   "chobby": {
     "url": "https://github.com/smallketchup82/Chobby.git",
-    "revision": "d6f2623ef4ee6a5b69f0eb67d75a3b1711346e0a",
+    "revision": "c0e7821abdfb6f70be2636b9294a40e467a32a87",
     "branch": "macos-port",
     "upstream_base": "e0b6e2fe7f765c6c3078442526db8adc6c2336bb",
     "supported_game_version": "Zero-K v1.14.10.3"

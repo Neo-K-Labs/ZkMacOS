@@ -7,6 +7,15 @@ struct ContentView: View {
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
+        if let message = launcher.startupUpdateMessage {
+            ProgressView(message)
+                .frame(width: 300, height: 110)
+        } else {
+            launcherContent
+        }
+    }
+
+    private var launcherContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 24) {
                 eclipseArtwork

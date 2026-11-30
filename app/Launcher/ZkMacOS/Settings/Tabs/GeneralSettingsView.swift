@@ -51,7 +51,7 @@ struct GeneralSettingsView: View {
             }
 
             Section("Updates") {
-                Toggle("Automatically check for updates", isOn: Binding(
+                Toggle("Install updates automatically", isOn: Binding(
                     get: { launcher.automaticChecks },
                     set: { launcher.setAutomaticChecks($0) }
                 ))
@@ -69,7 +69,7 @@ struct GeneralSettingsView: View {
                     Text("In-app updates are available in signed releases.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if launcher.usesRecoverySchedule {
+                } else if launcher.automaticChecks && launcher.usesRecoverySchedule {
                     Text("During Zero-K downtime, the launcher checks for updates every 30 minutes while open.")
                         .font(.caption)
                         .foregroundStyle(.secondary)

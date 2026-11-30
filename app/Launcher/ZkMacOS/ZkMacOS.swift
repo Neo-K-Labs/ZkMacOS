@@ -9,7 +9,7 @@ struct MyApp: App {
     @State private var selectedSettingsTab = LauncherSettingsView.SettingsTab.general
 
     var body: some Scene {
-        Window("ZkMacOS Launcher", id: "launcher") {
+        Window("ZkMacOS", id: "launcher") {
             ContentView()
                 .environmentObject(launcher)
         }
