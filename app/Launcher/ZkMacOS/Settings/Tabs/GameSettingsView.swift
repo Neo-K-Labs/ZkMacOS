@@ -71,7 +71,7 @@ struct GameSettingsView: View {
             }
 
             Section("Downloads & Storage") {
-                settingToggle(.fastCDN, "Fast CDN Downloads",
+                settingToggle(.fastCDN, "ZkLib CDN Downloads",
                               "Tries the Cloudflare mirror first for maps and replays, then falls back to Zero-K’s download source. Quit Zero-K to change this setting.")
 
                 settingToggle(.streamMaps, "Stream Maps",
