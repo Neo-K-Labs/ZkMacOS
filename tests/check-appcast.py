@@ -64,6 +64,20 @@ class AppcastChecks(unittest.TestCase):
             self.generate()
         self.assertFalse((self.directory / 'appcast.xml').exists())
 
+    def test_signed_delta_is_published_with_full_dmg_fallback(self):
+        patch = self.directory / 'Zero-K-122-123.delta'
+        patch.write_bytes(b'Disposable delta fixture')
+        feed = appcast.generate_appcast(self.directory, self.tool, self.secret, 'smallketchup82/ZkMacOS',
+                                        delta=(patch, '122'))
+        item = ET.parse(feed).find('channel/item')
+        self.assertTrue(item.find('enclosure').get('url').endswith('/' + appcast.ASSET))
+        delta = item.find('{' + appcast.SPARKLE + '}deltas/enclosure')
+        self.assertEqual(delta.get('{' + appcast.SPARKLE + '}deltaFrom'), '122')
+        self.assertTrue(delta.get('url').endswith('/' + patch.name))
+        self.assertEqual(int(delta.get('length')), patch.stat().st_size)
+        signature = base64.b64decode(delta.get('{' + appcast.SPARKLE + '}edSignature'))
+        self.key.public_key().verify(signature, patch.read_bytes())
+
     def test_invalid_key_and_development_version_are_rejected(self):
         for key in ('invalid', base64.b64encode(bytes(31)).decode(),
                     base64.b64encode(bytes(64)).decode()):

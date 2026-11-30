@@ -154,8 +154,55 @@ def verify_dmg(display, tag, build_number):
             subprocess.run(['hdiutil', 'detach', str(mount)], check=True)
 
 
-def create_draft(display, tag, commit, notes_file):
+def build_delta(display, tag, build_number):
+    previous = github(f'repos/{REPOSITORY}/releases/latest')
+    asset = next((item for item in previous['assets'] if item['name'] == ASSET), None)
+    digest = asset.get('digest') if asset else None
+    if not digest or not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
+        display.console.print('Previous release has no verifiable DMG for a delta.')
+        return None
+
+    dist = ROOT / 'dist'
+    tool = ROOT / '.cache/sparkle-2.10.1/bin/BinaryDelta'
+    with tempfile.TemporaryDirectory(prefix='zk-release-delta-') as folder:
+        folder = Path(folder)
+        display.run(['gh', 'release', 'download', previous['tag_name'], '--repo', REPOSITORY,
+                     '--pattern', ASSET, '--dir', folder])
+        dmg = folder / ASSET
+        with dmg.open('rb') as stream:
+            if digest != 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest():
+                raise ValueError('Previous release DMG failed SHA-256 verification.')
+        mount = folder / 'mounted'
+        mount.mkdir()
+        display.run(['hdiutil', 'attach', '-quiet', '-readonly', '-nobrowse', '-mountpoint', mount, dmg])
+        try:
+            before = mount / 'Zero-K.app'
+            info = plistlib.loads((before / 'Contents/Info.plist').read_bytes())
+            from_build = info['CFBundleVersion']
+            if (info['CFBundleShortVersionString'] != previous['tag_name'] or not from_build.isdecimal()
+                    or int(from_build) >= int(build_number)):
+                raise ValueError('Previous release DMG has unexpected version information.')
+            patch = folder / f'Zero-K-{from_build}-{build_number}.delta'
+            display.run([tool, 'create', before, dist / 'Zero-K.app', patch])
+            size = patch.stat().st_size
+            full_size = (dist / ASSET).stat().st_size
+            if size > full_size * 0.8:
+                display.console.print(f'Delta from build {from_build} saves less than 20%; using the full DMG.')
+                return None
+            patched = folder / 'patched' / 'Zero-K.app'
+            patched.parent.mkdir()
+            display.run([tool, 'apply', before, patched, patch])
+            display.run(['codesign', '--verify', '--deep', '--strict', patched])
+            display.console.print(f'Verified delta {patch.name} ({size:,} bytes) for {tag}.')
+            return Path(shutil.move(patch, dist / patch.name)), from_build
+        finally:
+            subprocess.run(['hdiutil', 'detach', '-quiet', str(mount)], check=True)
+
+
+def create_draft(display, tag, commit, notes_file, *, delta=None):
     assets = [ROOT / 'dist' / name for name in (ASSET, ASSET + '.sha256', 'appcast.xml')]
+    if delta:
+        assets.append(delta)
     display.run(['gh', 'release', 'create', tag, '--repo', REPOSITORY, '--target', commit,
                  '--title', tag, '--draft', '--generate-notes', '--notes-file', notes_file, *assets])
     release = json.loads(subprocess.check_output(['gh', 'release', 'view', tag, '--repo', REPOSITORY,
@@ -210,10 +257,11 @@ def main():
         run_checks(display)
         display.step(4, 'Create the styled disk image')
         display.run(['bash', 'scripts/build-dmg.sh'], env={'CI': 'true'})
-        display.step(5, 'Sign the update and verify the mounted disk image')
+        display.step(5, 'Build the delta, sign the update and verify the disk image')
+        delta = build_delta(display, tag, build_number)
         # The private key is used only here and never passed as a command argument.
         signer = runpy.run_path(str(ROOT / 'scripts/generate-appcast.py'))['generate_appcast']
-        signer(ROOT / 'dist', ROOT / '.cache/sparkle-2.10.1/bin/sign_update', private_key, REPOSITORY)
+        signer(ROOT / 'dist', ROOT / '.cache/sparkle-2.10.1/bin/sign_update', private_key, REPOSITORY, delta=delta)
         verify_dmg(display, tag, build_number)
         display.step(6, 'Record source and dependency metadata')
         for name in ('sources.lock.json', 'assets.lock.json'):
@@ -224,6 +272,7 @@ def main():
         (ROOT / 'dist/release-build.json').write_text(json.dumps({
             'version': tag, 'build_number': build_number, 'commit': commit,
             'built_at': datetime.now().astimezone().isoformat(), 'builder': 'local',
+            'delta': delta[0].name if delta else None,
         }, indent=2) + '\n')
         # Recheck before uploading: the draft must describe the code that was built.
         if subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() != commit or subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip():
@@ -238,7 +287,7 @@ def main():
             notes_file.write_text('Unofficial, experimental Zero-K client for Apple Silicon Macs running macOS 26 or newer.\n\n'
                                   'Download the DMG and drag `Zero-K.app` into `Applications`; see the [installation guide](https://github.com/smallketchup82/ZkMacOS/wiki/Installation).\n\n'
                                   f'Source commit: {commit}\n')
-        url = create_draft(display, tag, commit, notes_file)
+        url = create_draft(display, tag, commit, notes_file, delta=delta[0] if delta else None)
         display.console.print('Draft editor: ' + url, markup=False)
         display.console.print('Edit the description, then publish a stable release marked Latest to enable Sparkle and Homebrew updates.', markup=False)
         if not args.no_open:

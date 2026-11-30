@@ -52,6 +52,9 @@ struct GameFiles {
                 try files.copyItem(at: file, to: destination)
             }
         }
+        if try Self.configValues(at: config)[GameSetting.fpsLimit.rawValue] == nil {
+            try setGameSetting(.fpsLimit, value: GameSetting.fpsLimit.defaultValue)
+        }
     }
 
     // Returns the path of a local override that needs the player's attention.
@@ -211,6 +214,7 @@ struct GameFiles {
 
         var defaultValue: Double {
             switch self {
+            case .fpsLimit: 60
             case .mapCacheMiB: 10 * 1024
             case .mapCacheDays: 90
             case .retina, .trackpad, .fastCDN, .automaticCrashReports: 1

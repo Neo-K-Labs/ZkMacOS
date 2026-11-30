@@ -20,7 +20,7 @@ ET.register_namespace('sparkle', SPARKLE)
 ASSET = 'Zero-K-macOS-arm64.dmg'
 
 
-def generate_appcast(directory, tool, private_key, repository):
+def generate_appcast(directory, tool, private_key, repository, *, delta=None):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository):
         raise ValueError('Expected a GitHub owner/repository.')
     info = plistlib.loads((directory / 'Zero-K.app/Contents/Info.plist').read_bytes())
@@ -36,12 +36,19 @@ def generate_appcast(directory, tool, private_key, repository):
     expected = base64.b64decode(info['SUPublicEDKey'], validate=True)
     if public.public_bytes(Encoding.Raw, PublicFormat.Raw) != expected:
         raise ValueError('Signing key does not match the public key in the packaged app.')
-    dmg = directory / ASSET
-    # Pass the secret through stdin, never command-line arguments or log output.
-    signature = subprocess.check_output(
-        [str(tool), '--ed-key-file', '-', '-p', str(dmg)],
-        input=private_key.strip(), text=True).strip()
-    public.verify(base64.b64decode(signature, validate=True), dmg.read_bytes())
+    def enclosure(parent, archive, attributes):
+        # Pass the secret through stdin, never command-line arguments or log output.
+        signature = subprocess.check_output(
+            [str(tool), '--ed-key-file', '-', '-p', str(archive)],
+            input=private_key.strip(), text=True).strip()
+        public.verify(base64.b64decode(signature, validate=True), archive.read_bytes())
+        ET.SubElement(parent, 'enclosure', {
+            'url': f'https://github.com/{repository}/releases/download/{version}/{archive.name}',
+            'length': str(archive.stat().st_size), 'type': 'application/octet-stream',
+            '{' + SPARKLE + '}edSignature': signature,
+            **attributes,
+        })
+
     rss = ET.Element('rss', {'version': '2.0'})
     channel = ET.SubElement(rss, 'channel')
     ET.SubElement(channel, 'title').text = 'ZkMacOS Updates'
@@ -53,11 +60,11 @@ def generate_appcast(directory, tool, private_key, repository):
     for name, value in (('version', info['CFBundleVersion']), ('shortVersionString', version),
                         ('minimumSystemVersion', info['LSMinimumSystemVersion'])):
         ET.SubElement(item, '{' + SPARKLE + '}' + name).text = str(value)
-    ET.SubElement(item, 'enclosure', {
-        'url': f'https://github.com/{repository}/releases/download/{version}/{ASSET}',
-        'length': str(dmg.stat().st_size), 'type': 'application/octet-stream',
-        '{' + SPARKLE + '}edSignature': signature,
-    })
+    enclosure(item, directory / ASSET, {})
+    if delta:
+        archive, from_build = delta
+        deltas = ET.SubElement(item, '{' + SPARKLE + '}deltas')
+        enclosure(deltas, archive, {'{' + SPARKLE + '}deltaFrom': from_build})
     feed = directory / 'appcast.xml'
     ET.indent(rss)
     ET.ElementTree(rss).write(feed, encoding='utf-8', xml_declaration=True)
