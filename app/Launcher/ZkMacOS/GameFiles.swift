@@ -52,8 +52,9 @@ struct GameFiles {
                 try files.copyItem(at: file, to: destination)
             }
         }
-        if try Self.configValues(at: config)[GameSetting.fpsLimit.rawValue] == nil {
-            try setGameSetting(.fpsLimit, value: GameSetting.fpsLimit.defaultValue)
+        let fpsLimit = GameSetting.fpsLimit
+        if try Self.configValues(at: config)[fpsLimit.rawValue] == nil {
+            try writeConfigValue(fpsLimit.rawValue, value: String(Int(fpsLimit.defaultValue)))
         }
     }
 
@@ -448,6 +449,10 @@ struct GameFiles {
 
     private func setConfigValue(_ key: String, value: String) throws {
         try prepare()
+        try writeConfigValue(key, value: value)
+    }
+
+    private func writeConfigValue(_ key: String, value: String) throws {
         var contents = try Self.configText(at: config).components(separatedBy: "\n").filter { line in
             line.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) != key
         }.joined(separator: "\n")
