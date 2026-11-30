@@ -17,7 +17,7 @@ spec = importlib.util.spec_from_file_location('bundle_libraries', Path(__file__)
 libraries = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(libraries)
 build = root / 'build'
-dist = root / 'dist'
+dist = Path(os.environ.get('ZKMACOS_DIST_DIR', root / 'dist')).resolve()
 # Local builds without a key can run, but never start an unauthenticated updater.
 public_key = os.environ.get('SPARKLE_PUBLIC_ED_KEY', '').strip()
 if public_key and len(base64.b64decode(public_key, validate=True)) != 32:
@@ -95,24 +95,24 @@ sparkle = root / '.cache/sparkle-2.10.1'
 shutil.copytree(sparkle / 'Sparkle.framework', frameworks / 'Sparkle.framework', symlinks=True)
 copy(sparkle / 'LICENSE', resources / 'licenses/Sparkle-MIT.txt')
 launcher_object = build / 'Zero-K-launcher.o'
-reporting_flags = ['-D', 'ZKMACOS_RELEASE_REPORTING'] if os.environ.get('ZKMACOS_RELEASE_BUILD') == '1' else []
+is_release = os.environ.get('ZKMACOS_RELEASE_BUILD') == '1'
+release_flags = ['-D', 'ZKMACOS_RELEASE', '-D', 'ZKMACOS_RELEASE_REPORTING'] if is_release else []
+launcher = root / 'app/Launcher/ZkMacOS'
+launcher_sources = sorted(launcher.rglob('*.swift'))
 subprocess.run(['swiftc', '-O', '-g', '-whole-module-optimization', '-c',
                 '-module-cache-path', str(build / 'swift-cache'), '-target', 'arm64-apple-macos26.0',
                 '-framework', 'AppKit', '-F', str(frameworks), '-framework', 'Sparkle',
-                *reporting_flags, str(root / 'app/main.swift'), str(root / 'app/CrashReporting.swift'), '-o', str(launcher_object)], check=True)
+                '-D', 'ZKMACOS_PACKAGED', *release_flags, str(root / 'app/main.swift'),
+                *map(str, launcher_sources), '-o', str(launcher_object)], check=True)
 subprocess.run(['swiftc', '-target', 'arm64-apple-macos26.0', '-framework', 'AppKit', '-F', str(frameworks), '-framework', 'Sparkle',
                 '-Xlinker', '-rpath', '-Xlinker', '@loader_path/../Frameworks',
                 str(launcher_object), '-o', str(contents / 'MacOS/Zero-K')], check=True)
 subprocess.run(['dsymutil', str(contents / 'MacOS/Zero-K'), '-o', str(build / 'Zero-K.app.dSYM')], check=True)
-iconset = build / 'Zero-K.iconset'
-iconset.mkdir(exist_ok=True)
-icon = root / 'external/infrastructure/presskit/images/icon.png'
-for size in (16, 32, 128, 256, 512):
-    for density in (1, 2):
-        name = f'icon_{size}x{size}' + ('@2x' if density == 2 else '') + '.png'
-        pixels = str(size * density)
-        subprocess.run(['sips', '-z', pixels, pixels, str(icon), '--out', str(iconset / name)], check=True, capture_output=True)
-subprocess.run(['iconutil', '-c', 'icns', str(iconset), '-o', str(resources / 'Zero-K.icns')], check=True)
+asset_info = stage.parent / 'asset-info.plist'
+subprocess.run(['xcrun', 'actool', '--compile', str(resources), '--platform', 'macosx',
+                '--minimum-deployment-target', '26.0', '--app-icon', 'AppIcon',
+                '--output-partial-info-plist', str(asset_info), str(launcher / 'Assets.xcassets')], check=True)
+(resources / 'AppIcon.icns').rename(resources / 'Zero-K.icns')
 version = os.environ.get('ZKMACOS_VERSION', '0.1.0')
 info = {'CFBundleExecutable': 'Zero-K', 'CFBundleIdentifier': 'org.zerok.macos', 'CFBundleName': 'Zero-K',
         'CFBundleDisplayName': 'Zero-K', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version,
@@ -120,8 +120,10 @@ info = {'CFBundleExecutable': 'Zero-K', 'CFBundleIdentifier': 'org.zerok.macos',
         'LSMinimumSystemVersion': '26.0', 'NSHighResolutionCapable': True,
         'LSApplicationCategoryType': 'public.app-category.strategy-games', 'LSSupportsGameMode': True,
         'NSPrefersDisplaySafeAreaCompatibilityMode': False,
-        'LSArchitecturePriority': ['arm64'], 'LSUIElement': True, 'CFBundleIconFile': 'Zero-K.icns',
+        'LSArchitecturePriority': ['arm64'],
         'NSHumanReadableCopyright': 'Zero-K contributors; see Resources/licenses'}
+info.update(plistlib.loads(asset_info.read_bytes()))
+info['CFBundleIconFile'] = 'Zero-K.icns'
 if public_key:
     info.update({'SUFeedURL': 'https://github.com/smallketchup82/ZkMacOS/releases/latest/download/appcast.xml',
                  'SUPublicEDKey': public_key, 'SUEnableAutomaticChecks': True,
@@ -150,10 +152,15 @@ pins = json.loads((root / 'sources.lock.json').read_text())
 port_build = {'app_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
               'app_version': version, 'app_build': info['CFBundleVersion'],
               'engine_version': pins['recoil']['engine_version']}
-port_build['build_kind'] = 'release' if reporting_flags else 'development'
+port_build['build_kind'] = 'release' if is_release else 'development'
 for name in ('recoil', 'chobby', 'infrastructure'):
     port_build[name + '_commit'] = subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], cwd=root / 'external' / name, text=True).strip()
+client_manifest = build / 'client-build.json'
+if client_manifest.is_file():
+    client_build = json.loads(client_manifest.read_text())
+    port_build['chobby_version'] = client_build['menu'].removeprefix('Chobby ')
+    port_build['chobby_commit'] = client_build['sources']['chobby']['commit']
 (resources / 'port-build.json').write_text(json.dumps(port_build, indent=2) + '\n')
 copy(root / 'assets.lock.json', resources / 'assets.lock.json')
 inventory = []

@@ -58,7 +58,8 @@ dotnet publish external/infrastructure/ChobbyLauncher/ChobbyLauncher.Mac.csproj 
 	-p:DebugType=None -p:DebugSymbols=false 2>&1 | tee build/logs/helper-build.log
 cp "$ZEROK_STEAM_LIBRARY" build/client-arm64/libsteam_api.dylib
 step 8 "Package and sign Zero-K.app"
+export ZKMACOS_DIST_DIR="${ZKMACOS_DIST_DIR:-$ROOT/dist}"
 MESA_PREFIX="$ROOT/build/mesa" uv run --no-project --python python3 python scripts/build-app.py 2>&1 | tee build/logs/package.log
 step 9 "Audit architecture, dependencies, signatures and engine version"
-uv run --no-project --python python3 python scripts/audit-app.py | tee build/logs/app-audit.json
-echo "Built $ROOT/dist/Zero-K.app"
+uv run --no-project --python python3 python scripts/audit-app.py "$ZKMACOS_DIST_DIR/Zero-K.app" | tee build/logs/app-audit.json
+echo "Built $ZKMACOS_DIST_DIR/Zero-K.app"

@@ -2,40 +2,466 @@ import AppKit
 import Foundation
 
 struct UpdateChecks {
+    private actor VersionFeed {
+        var engine = "2026.07.04"
+        var checks = 0
+
+        func requirements() -> ZeroKCompatibility.Requirements {
+            checks += 1
+            return .init(engine: engine, lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.14.10", chobbyIsCurrent: true)
+        }
+
+        func updateEngine() { engine = "2026.10.01" }
+        func restoreEngine() { engine = "2026.07.04" }
+    }
+
     static func run() {
         let bundle = URL(fileURLWithPath: "/Applications/Zero-K.app")
         for command in ["/Applications/Zero-K.app/Contents/MacOS/spring",
                         "/Applications/Zero-K.app/Contents/Resources/client/Zero-K-Helper"] {
-            precondition(bundledGameIsRunning(commands: "  " + command + "\n", bundle: bundle))
+            precondition(GameFiles.gameProcessIDs(processes: "  42 " + command + "\n", bundle: bundle) == [42])
         }
         for command in ["/Applications/Zero-K.app/Contents/MacOS/Zero-K",
                         "/Applications/Zero-K.app/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate",
                         "/Applications/Other.app/Contents/MacOS/spring",
                         "/Applications/Zero-K.app/Contents/MacOS/spring-other", ""] {
-            precondition(!bundledGameIsRunning(commands: command, bundle: bundle))
+            precondition(GameFiles.gameProcessIDs(processes: "42 " + command, bundle: bundle).isEmpty)
         }
         let moved = URL(fileURLWithPath: "/tmp/Renamed Game.app")
-        precondition(bundledGameIsRunning(
-            commands: "/tmp/Renamed Game.app/Contents/MacOS/spring\n", bundle: moved))
+        precondition(GameFiles.gameProcessIDs(
+            processes: "42 /tmp/Renamed Game.app/Contents/MacOS/spring\n", bundle: moved) == [42])
 
-        let delegate = LauncherDelegate()
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["10"]
-        delegate.process = process
-        try! process.run()
-        precondition(delegate.gameIsRunning())
-        precondition(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        Task { @MainActor in
+            do {
+                try await checkLauncher()
+                print("Startup and battery notices, version gate, launch and exit preferences, Steam selection, game settings, maintenance resets, and deferred update checks passed")
+                exit(0)
+            } catch {
+                print(error)
+                exit(1)
+            }
+        }
+        RunLoop.main.run()
+    }
+
+    @MainActor
+    private static func checkLauncher() async throws {
+        let files = FileManager.default
+        let temporary = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = temporary.appendingPathComponent("Fixture.app")
+        let contents = app.appendingPathComponent("Contents")
+        let engine = contents.appendingPathComponent("MacOS/spring")
+        let helper = contents.appendingPathComponent("Resources/client/Zero-K-Helper")
+        let data = temporary.appendingPathComponent("data")
+        defer { try? files.removeItem(at: temporary) }
+        let suite = "org.zerok.launcher-test." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(false, forKey: GraphicalLauncher.Preference.startSteam.rawValue)
+        try files.createDirectory(at: engine.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: data, withIntermediateDirectories: true)
+        let baseline = #"{"recoil":{"engine_version":"2026.07.04"},"chobby":{"upstream_base":"chobby","supported_game_version":"Zero-K v1.14.10"}}"#
+        try Data(baseline.utf8).write(to: contents.appendingPathComponent("Resources/sources.lock.json"))
+
+        let info = ["CFBundleIdentifier": "org.zerok.fixture", "CFBundleExecutable": "spring", "CFBundleShortVersionString": "1.0"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        try Data("[\"1.0\"]".utf8).write(to: data.appendingPathComponent("startup-warning-versions.json"))
+        try Data("VSync = 1\nMacAnnounceMarker = 0\n".utf8).write(to: data.appendingPathComponent("springsettings.cfg"))
+
+        let engineScript = "#!/bin/sh\nprintf '%s\\n' \"$*\"\nsleep 2\n"
+        let helperScript = "#!/bin/sh\nprintf '%s\\n' \"$SteamAppId:$ZEROK_ENGINE_PATH\" \"$ZEROK_STEAM_LOGIN:$ZEROK_WAIT_FOR_STEAM\"\nsleep 2\n"
+        for (url, script) in [(engine, engineScript), (helper, helperScript)] {
+            try Data(script.utf8).write(to: url)
+            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+
+        setenv("ZKMACOS_PAYLOAD_APP", app.path, 1)
+        setenv("ZKMACOS_DATA_DIR", data.path, 1)
+        preferences.set(true, forKey: GraphicalLauncher.discordPromptSeenKey)
+        let manifest = """
+        zkmenu:git:chobby,hash,,Chobby v1.14
+        zkmenu:stable,hash,,Chobby v1.14
+        zkmenu:git:old,old-hash,,Chobby v1.13
+        zkmenu:git:new,new-hash,,Chobby v1.15
+        """
+        for (revision, isCurrent) in [("old", false), ("chobby", true), ("new", true)] {
+            let stable = try ZeroKCompatibility.parseRapidRelease(Data(manifest.utf8), repository: "zkmenu", checking: revision)
+            precondition(stable.name == "Chobby v1.14" && stable.revisions == ["chobby"])
+            let satisfiesStable = try await ZeroKCompatibility.chobbyIsCurrent(revision, stable: stable, session: .shared)
+            precondition(satisfiesStable == isCurrent)
+        }
+        let welcome = try ZeroKCompatibility.parseWelcome(Data(#"Welcome {"Engine":"engine","Game":"Zero-K v1","Version":"lobby-only"}"#.utf8))
+        precondition(welcome.engine == "engine" && welcome.game == "Zero-K v1")
+
+        let bundled = try ZeroKCompatibility.Baseline.load(from: contents.appendingPathComponent("Resources"))
+        precondition(bundled.mismatches(with: .init(
+            engine: "2026.07.03", lobbyGame: "Zero-K v1.14.9", stableGame: "Zero-K v1.14.10.0", chobbyIsCurrent: true
+        )).isEmpty)
+        precondition(bundled.mismatches(with: .init(
+            engine: "2026.07.04", lobbyGame: "Zero-K v1.15", stableGame: "Zero-K v1.14.9", chobbyIsCurrent: false
+        )) == ["game", "Chobby"])
+        for (status, isCurrent) in [("ahead", true), ("identical", true), ("behind", false), ("diverged", false)] {
+            let comparison = try ZeroKCompatibility.chobbyComparisonIsCurrent(Data("{\"status\":\"\(status)\"}".utf8))
+            precondition(comparison == isCurrent)
+        }
+
+        unsetenv("COMPAT_CHECK")
+        #if ZKMACOS_RELEASE
+        precondition(ZeroKCompatibility.checksEnabled)
+        #else
+        precondition(!ZeroKCompatibility.checksEnabled)
+        #endif
+        setenv("COMPAT_CHECK", "true", 1)
+        let feed = VersionFeed()
+        let gate = GraphicalLauncher(fetchRequirements: { revision in
+            precondition(revision == "chobby")
+            return await feed.requirements()
+        }, preferences: preferences)
+        let startup = await gate.checkCompatibility()
+        precondition(startup && gate.compatibility == .ready)
+        await feed.updateEngine()
+        let blocked = try await gate.play()
+        precondition(!blocked && !gate.gameRunning && gate.compatibility == .outdated(["engine"]))
+        precondition(gate.usesRecoverySchedule)
+        let checksAfterPlay = await feed.checks
+        precondition(checksAfterPlay == 2)
+        precondition(!files.fileExists(atPath: data.appendingPathComponent("log/launcher.log").path))
+        await feed.restoreEngine()
+        let recovered = await gate.checkCompatibility()
+        precondition(recovered && !gate.usesRecoverySchedule)
+
+        let alternate = GraphicalLauncher(fetchRequirements: { _ in
+            .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.15", chobbyIsCurrent: false)
+        })
+        let alternateAllowed = await alternate.checkCompatibility()
+        precondition(!alternateAllowed && alternate.compatibility == .outdated(["game", "Chobby"]))
+        let unavailable = GraphicalLauncher(fetchRequirements: { _ in throw ZeroKCompatibility.CheckError.timedOut })
+        let unavailableAllowed = await unavailable.checkCompatibility()
+        precondition(!unavailableAllowed)
+        precondition(unavailable.usesRecoverySchedule)
+        guard case .unavailable = unavailable.compatibility else { preconditionFailure("Expected unavailable state") }
+
+        let compatible: @Sendable (String) async throws -> ZeroKCompatibility.Requirements = { _ in
+            .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.14.10", chobbyIsCurrent: true)
+        }
+        try await checkLaunchNotices(in: temporary.appendingPathComponent("notice-data"), fetchRequirements: compatible)
+        try checkSettingsReset(in: temporary.appendingPathComponent("reset-data"), fetchRequirements: compatible)
+        setenv("ZKMACOS_DATA_DIR", data.path, 1)
+
+        var quits = 0
+        preferences.set(true, forKey: GraphicalLauncher.Preference.closeOnGameExit.rawValue)
+        let launcher = GraphicalLauncher(fetchRequirements: compatible, preferences: preferences,
+                                         isOnBattery: { false }, terminateLauncher: { quits += 1 })
+        UserDefaults.standard.set(64, forKey: "maximumMapCacheSizeMiB")
+        launcher.loadGameSettings()
+        precondition(launcher.gameValue(.retina) == 1)
+        precondition(launcher.gameValue(.automaticCrashReports) == 1 && launcher.gameValue(.automaticErrorReports) == 0)
+        launcher.setGameSetting(.reportReplay, value: 1)
+        launcher.setGameSetting(.disableTelemetry, value: 1)
+        precondition(launcher.gameValue(.disableTelemetry) == 1 && launcher.gameValue(.reportReplay) == 1)
+        launcher.setGameSetting(.disableTelemetry, value: 0)
+        precondition(launcher.gameValue(.trackpad) == 1 && launcher.gameValue(.mapCacheMiB) == 64)
+        launcher.setGameSetting(.notch, value: 1)
+        launcher.setGameSetting(.retina, value: 2)
+        launcher.setGameSetting(.retina, value: 3)
+        launcher.setGameSetting(.fpsLimit, value: 120)
+        launcher.setGameSetting(.fpsLimit, value: 75)
+        launcher.setGameSetting(.metalFX, value: 1)
+        launcher.setGameSetting(.panSpeed, value: 1.25)
+        launcher.setGameSetting(.mapCacheMiB, value: -1)
+        precondition(launcher.gameValue(.mapCacheDays) == 90)
+        launcher.setGameSetting(.mapCacheDays, value: 30)
+        launcher.setGameSetting(.mapCacheDays, value: -1)
+        launcher.setGameSetting(.mapCacheDays, value: 2.5)
+        let gameSettings = try launcher.game?.gameSettings()
+        precondition(gameSettings?[.notch] == 1 && gameSettings?[.retina] == 2)
+        precondition(gameSettings?[.fpsLimit] == 120 && gameSettings?[.metalFX] == 1)
+        precondition(gameSettings?[.panSpeed] == 1.25 && gameSettings?[.mapCacheMiB] == 64)
+        precondition(gameSettings?[.mapCacheDays] == 30)
+        launcher.setGameSetting(.mapCacheDays, value: 0)
+        precondition(launcher.gameValue(.mapCacheDays) == 0)
+        let managedMaps = data.appendingPathComponent("cache/downloaded-maps/maps")
+        let manualMaps = data.appendingPathComponent("maps")
+        for folder in [managedMaps, manualMaps] { try files.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let download = managedMaps.appendingPathComponent("download.sd7")
+        let manual = manualMaps.appendingPathComponent("manual.sd7")
+        try Data().write(to: download)
+        try Data().write(to: manual)
+        launcher.setGameSetting(.streamMaps, value: 1)
+        try launcher.game?.clearStreamedMaps()
+        precondition(!files.fileExists(atPath: download.path) && files.fileExists(atPath: manual.path))
+        launcher.setGameSetting(.streamMaps, value: 0)
+        let games = data.appendingPathComponent("games")
+        let archive = games.appendingPathComponent("game.SD7")
+        let unpacked = games.appendingPathComponent("development.sdd")
+        let linked = games.appendingPathComponent("linked.sdz")
+        let rapidFolders = ["packages", "pool", "rapid"].map { data.appendingPathComponent($0) }
+        let trash = temporary.appendingPathComponent("test-trash")
+        for folder in rapidFolders + [unpacked, trash] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: archive)
+        try files.createSymbolicLink(at: linked, withDestinationURL: manual)
+        func moveToTestTrash(_ file: URL) throws {
+            try files.moveItem(at: file, to: trash.appendingPathComponent(file.lastPathComponent))
+        }
+        guard let game = launcher.game else { preconditionFailure("Expected the fixture game") }
+        var count = try game.moveToTrash(.clearMapCache, trash: moveToTestTrash)
+        precondition(count == 1 && files.fileExists(atPath: archive.path) && files.fileExists(atPath: manual.path))
+        count = try game.moveToTrash(.clearMapCache, trash: moveToTestTrash)
+        precondition(count == 0)
+        try files.createSymbolicLink(at: managedMaps.deletingLastPathComponent(), withDestinationURL: manualMaps)
+        count = try game.moveToTrash(.deleteGameFiles, trash: moveToTestTrash)
+        precondition(count == 4 && files.fileExists(atPath: unpacked.path) && files.fileExists(atPath: linked.path))
+        precondition(files.fileExists(atPath: manual.path) && files.fileExists(atPath: engine.path))
+        precondition(launcher.canCleanGameFiles)
+        let noFiles = try launcher.cleanGameFiles(.deleteGameFiles)
+        precondition(noFiles == 0)
+        launcher.loadAnnouncements()
+        precondition(!launcher.announcesInChat && !launcher.marksStartLocation)
+        launcher.setAnnouncement(.chat, enabled: true)
+        precondition(launcher.announcesInChat && !launcher.marksStartLocation)
+        let config = try String(contentsOf: data.appendingPathComponent("springsettings.cfg"), encoding: .utf8)
+        precondition(config.contains("VSync = 1") && !config.contains("MacAnnounceChat"))
+
+        let launched = try await launcher.play()
+        precondition(launched && launcher.gameRunning)
+        precondition(!launcher.canCleanGameFiles)
+        let blockedCleanup = try launcher.cleanGameFiles(.deleteGameFiles)
+        precondition(blockedCleanup == nil)
+        let blockedReset = try launcher.resetSettings([.game, .lobby, .telemetry, .launcher])
+        precondition(!blockedReset)
+        launcher.setAnnouncement(.chat, enabled: false)
+        launcher.setAnnouncement(.marker, enabled: true)
+        launcher.setAnnouncementWording(.laptop)
+        precondition(!launcher.announcesInChat && launcher.marksStartLocation)
+        let announcements = try String(contentsOf: data.appendingPathComponent("macos-start-messages.cfg"), encoding: .utf8)
+        precondition(announcements == "MacAnnounceChat = 0\nMacAnnounceMarker = 1\nMacAnnounceWording = 2\n")
+        let reopened = GraphicalLauncher(fetchRequirements: compatible)
+        reopened.loadAnnouncements()
+        precondition(!reopened.announcesInChat && reopened.marksStartLocation && reopened.announcementWording == .laptop)
+        precondition(!launcher.canEditGameSetting(.notch) && launcher.canEditGameSetting(.retina))
+        precondition(launcher.canEditGameSetting(.metalFX) && launcher.canEditGameSetting(.trackpad))
+        precondition(launcher.canEditGameSetting(.fpsLimit) && launcher.canEditGameSetting(.mapCacheMiB))
+        precondition(launcher.canEditGameSetting(.mapCacheDays))
+        precondition(!launcher.canEditGameSetting(.disableTelemetry) && launcher.canEditGameSetting(.reportReplay))
+        launcher.setGameSetting(.disableTelemetry, value: 1)
+        precondition(launcher.gameValue(.disableTelemetry) == 0)
+        launcher.setGameSetting(.notch, value: 0)
+        launcher.setGameSetting(.retina, value: 0)
+        precondition(launcher.gameValue(.notch) == 1 && launcher.gameValue(.retina) == 2)
+        precondition(launcher.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
         var installs = 0
-        delegate.pendingInstall = { installs += 1 }
-        delegate.finishWhenGameExits()
-        precondition(installs == 0, "An update must not install while a child is running")
-        process.terminate()
-        process.waitUntilExit()
-        precondition(!delegate.gameIsRunning())
-        delegate.finishWhenGameExits()
-        precondition(installs == 1 && delegate.pendingInstall == nil)
-        precondition(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
-        print("Update process discovery and deferred installation checks passed")
+        precondition(launcher.deferInstallationUntilGameExits { installs += 1 })
+        let duplicate = try await launcher.play()
+        precondition(!duplicate && installs == 0)
+        for _ in 0..<50 where installs == 0 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        precondition(installs == 1 && quits == 0 && !launcher.gameRunning)
+        precondition(launcher.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        let log = data.appendingPathComponent("log/launcher.log")
+        let helperLog = try String(contentsOf: log, encoding: .utf8)
+        precondition(helperLog.contains("334920:" + engine.path) && helperLog.contains("1:0"))
+
+        preferences.set(true, forKey: GraphicalLauncher.Preference.startOnLaunch.rawValue)
+        preferences.set(false, forKey: GraphicalLauncher.Preference.keepLauncherOpen.rawValue)
+        let lobbyConfig = data.appendingPathComponent("LuaMenu/Config/IGL_data.lua")
+        try files.createDirectory(at: lobbyConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "return {\n\twantAuthenticateWithSteam = false,\n}\n".write(to: lobbyConfig, atomically: true, encoding: .utf8)
+        let startupFeed = VersionFeed()
+        let autoLauncher = GraphicalLauncher(fetchRequirements: { _ in await startupFeed.requirements() },
+                                             preferences: preferences, isOnBattery: { false }, terminateLauncher: { quits += 1 })
+        await autoLauncher.handleStartup()
+        precondition(autoLauncher.gameRunning && autoLauncher.closeLauncherWindow && autoLauncher.launchError == nil)
+        autoLauncher.consumeCloseLauncherWindow()
+        precondition(!autoLauncher.closeLauncherWindow)
+        for _ in 0..<50 where quits == 0 { try await Task.sleep(for: .milliseconds(100)) }
+        precondition(quits == 1 && !autoLauncher.gameRunning)
+        precondition(try! String(contentsOf: log, encoding: .utf8).contains("0:0"))
+        precondition(preferences.object(forKey: GraphicalLauncher.Preference.steamLogin.rawValue) as? Bool == false)
+        await autoLauncher.handleStartup()
+        let startupChecks = await startupFeed.checks
+        precondition(!autoLauncher.gameRunning && startupChecks == 1, "Reopening the launcher must not repeat startup")
+        preferences.set(false, forKey: GraphicalLauncher.Preference.closeOnGameExit.rawValue)
+
+        try files.removeItem(at: helper)
+        setenv("COMPAT_CHECK", "false", 1)
+        try files.removeItem(at: contents.appendingPathComponent("Resources/sources.lock.json"))
+        let fallback = GraphicalLauncher(fetchRequirements: { _ in
+            preconditionFailure("Disabled compatibility checks should never fetch requirements")
+        }, preferences: preferences, isOnBattery: { false })
+        let skipped = await fallback.checkCompatibility()
+        precondition(skipped && fallback.compatibility == .ready && !fallback.usesRecoverySchedule)
+        let startedWithoutHelper = try await fallback.play()
+        precondition(startedWithoutHelper && fallback.gameRunning)
+        for _ in 0..<50 where fallback.gameRunning {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        precondition(!fallback.gameRunning)
+        let engineLog = try String(contentsOf: log, encoding: .utf8)
+        precondition(engineLog.contains("--menu Chobby macos-source"))
+        precondition(engineLog.contains("Steam helper unavailable"))
+        setenv("COMPAT_CHECK", "true", 1)
+        try Data(baseline.utf8).write(to: contents.appendingPathComponent("Resources/sources.lock.json"))
+
+        // Exercise both the tracked helper and a separate bundled engine.
+        try Data("#!/bin/sh\nexec /bin/sleep 30\n".utf8).write(to: helper)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
+        try files.removeItem(at: engine)
+        try files.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: engine)
+        let killLauncher = GraphicalLauncher(fetchRequirements: compatible, preferences: preferences, isOnBattery: { false })
+        let started = try await killLauncher.play()
+        precondition(started && killLauncher.gameRunning)
+        let runningEngine = Process()
+        runningEngine.executableURL = engine
+        runningEngine.arguments = ["30"]
+        try runningEngine.run()
+        defer { if runningEngine.isRunning { runningEngine.terminate() } }
+        try killLauncher.killGame()
+        for _ in 0..<30 where killLauncher.gameRunning || runningEngine.isRunning {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        precondition(!killLauncher.gameRunning && !runningEngine.isRunning)
+        precondition(runningEngine.terminationReason == .uncaughtSignal && runningEngine.terminationStatus == SIGKILL)
+    }
+
+    @MainActor
+    private static func checkSettingsReset(
+        in data: URL, fetchRequirements: @escaping @Sendable (String) async throws -> ZeroKCompatibility.Requirements
+    ) throws {
+        let files = FileManager.default
+        setenv("ZKMACOS_DATA_DIR", data.path, 1)
+        let suite = "org.zerok.launcher-reset-test." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let launcher = GraphicalLauncher(fetchRequirements: fetchRequirements, preferences: preferences)
+        guard let game = launcher.game else { preconditionFailure("Expected the fixture game") }
+
+        func write(_ path: String, value: String = "fixture") throws {
+            let file = data.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try value.write(to: file, atomically: true, encoding: .utf8)
+        }
+        func exists(_ path: String) -> Bool {
+            files.fileExists(atPath: data.appendingPathComponent(path).path)
+        }
+
+        let defaults = game.resources.appendingPathComponent("defaults", isDirectory: true)
+        try files.createDirectory(at: defaults, withIntermediateDirectories: true)
+        try "VSync = 1\nMacRetinaMode = 1\n".write(to: defaults.appendingPathComponent("springsettings.cfg"),
+                                                  atomically: true, encoding: .utf8)
+        let gameFiles = ["macos-start-messages.cfg", "LuaUI/Config/ZK_data.lua", "uikeys.txt"]
+        let lobbyFiles = ["LuaMenu/Config/IGL_data.lua", "LuaMenu/Config/IGL_order.lua", "chobby_config.json"]
+        let keepFiles = ["Saves/campaign.lua", "demos/match.sdfz", "cache/downloaded-maps/maps/map.sd7", "games/game.sdz"]
+        let notice = "startup-warning-versions.json"
+        for path in gameFiles + lobbyFiles + keepFiles + [notice] { try write(path) }
+        try write("springsettings.cfg", value: "VSync = 0\nMacRetinaMode = 2\nMacDisableAllTelemetry = 1\nMacReportReplay = 1\n")
+        let trash = data.appendingPathComponent("fixture-trash")
+        try files.createDirectory(at: trash, withIntermediateDirectories: true)
+        func moveToTestTrash(_ file: URL) throws {
+            try files.moveItem(at: file, to: trash.appendingPathComponent(file.lastPathComponent))
+        }
+
+        try game.resetSettings([.game], trash: moveToTestTrash)
+        precondition(gameFiles.allSatisfy { !exists($0) } && (lobbyFiles + keepFiles + [notice]).allSatisfy(exists))
+        let resetGame = try GameFiles.configValues(at: data.appendingPathComponent("springsettings.cfg"))
+        precondition(resetGame["VSync"] == "1" && resetGame["MacRetinaMode"] == "1")
+        precondition(resetGame["MacDisableAllTelemetry"] == "1" && resetGame["MacReportReplay"] == "1")
+        let resetValues = try game.gameSettings()
+        precondition(resetValues[.mapCacheMiB] == 10_240 && resetValues[.mapCacheDays] == 90)
+
+        let resetTelemetry = try launcher.resetSettings([.telemetry])
+        precondition(resetTelemetry && launcher.gameValue(.disableTelemetry) == 0)
+        precondition(launcher.gameValue(.reportReplay) == 0 && launcher.gameValue(.automaticCrashReports) == 1)
+        let config = try GameFiles.configValues(at: data.appendingPathComponent("springsettings.cfg"))
+        precondition(config["VSync"] == "1" && config["MacRetinaMode"] == "1" && exists(notice))
+
+        try game.resetSettings([.lobby, .launcher], trash: moveToTestTrash)
+        precondition((lobbyFiles + [notice]).allSatisfy { !exists($0) } && keepFiles.allSatisfy(exists))
+        preferences.set(true, forKey: GraphicalLauncher.discordPromptSeenKey)
+        for preference in GraphicalLauncher.Preference.allCases {
+            preferences.set(!preference.defaultValue, forKey: preference.rawValue)
+        }
+        preferences.set(false, forKey: "SUEnableAutomaticChecks")
+        let resetLauncher = try launcher.resetSettings([.launcher])
+        precondition(resetLauncher && !preferences.bool(forKey: GraphicalLauncher.discordPromptSeenKey))
+        for preference in GraphicalLauncher.Preference.allCases {
+            precondition(preferences.bool(forKey: preference.rawValue) == preference.defaultValue)
+        }
+        precondition(preferences.object(forKey: "SUEnableAutomaticChecks") == nil)
+        let configAfter = try GameFiles.configValues(at: data.appendingPathComponent("springsettings.cfg"))
+        precondition(configAfter == config && keepFiles.allSatisfy(exists))
+    }
+
+    @MainActor
+    private static func checkLaunchNotices(
+        in data: URL, fetchRequirements: @escaping @Sendable (String) async throws -> ZeroKCompatibility.Requirements
+    ) async throws {
+        setenv("ZKMACOS_DATA_DIR", data.path, 1)
+        let suite = "org.zerok.launcher-notice-test." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(false, forKey: GraphicalLauncher.Preference.steamLogin.rawValue)
+
+        let app = NSApplication.shared
+        var notices: [[String]] = []
+        let warning = ["Cancel", "I Understand"]
+        let discord = ["No thanks", "OK"]
+        let battery = ["OK"]
+        let dismiss = Timer(timeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let view = app.modalWindow?.contentView else { return }
+                let buttons = buttonTitles(in: view).sorted()
+                guard !buttons.isEmpty else { return }
+                precondition([warning, discord, battery].contains(buttons))
+                notices.append(buttons)
+                app.stopModal(withCode: buttons == discord ? .alertSecondButtonReturn : .alertFirstButtonReturn)
+            }
+        }
+        RunLoop.main.add(dismiss, forMode: .modalPanel)
+        defer { dismiss.invalidate() }
+
+        var onBattery = true
+        func newLauncher() -> GraphicalLauncher {
+            GraphicalLauncher(fetchRequirements: fetchRequirements, preferences: preferences, isOnBattery: { onBattery })
+        }
+
+        let firstLaunch = newLauncher()
+        await firstLaunch.handleStartup()
+        precondition(notices == [warning, discord] && !firstLaunch.gameRunning)
+        precondition(preferences.bool(forKey: GraphicalLauncher.discordPromptSeenKey))
+        let acknowledged = data.appendingPathComponent("startup-warning-versions.json")
+        let versions = try JSONDecoder().decode([String].self, from: Data(contentsOf: acknowledged))
+        precondition(versions == ["1.0"])
+
+        for count in 1...2 {
+            let started = try await firstLaunch.play()
+            precondition(started && notices == [warning, discord] + Array(repeating: battery, count: count))
+            try firstLaunch.killGame()
+        }
+
+        let pluggedIn = newLauncher()
+        onBattery = false
+        await pluggedIn.handleStartup()
+        let started = try await pluggedIn.play()
+        precondition(started && notices == [warning, discord, battery, battery])
+        try pluggedIn.killGame()
+
+        try Data("[\"0.9\"]".utf8).write(to: acknowledged)
+        preferences.set(true, forKey: GraphicalLauncher.Preference.startOnLaunch.rawValue)
+        onBattery = true
+        let updated = newLauncher()
+        await updated.handleStartup()
+        precondition(updated.gameRunning && notices == [warning, discord, battery, battery, warning, battery])
+        try updated.killGame()
+    }
+
+    @MainActor
+    private static func buttonTitles(in view: NSView) -> [String] {
+        if let button = view as? NSButton { return [button.title] }
+        return view.subviews.flatMap { buttonTitles(in: $0) }
     }
 }

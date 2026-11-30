@@ -17,6 +17,15 @@ libraries = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(libraries)
 errors, binaries = [], []
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
+launcher = app / 'Contents/MacOS/Zero-K'
+if info.get('CFBundleExecutable') != launcher.name or not libraries.macho(launcher):
+    errors.append('Missing native Zero-K launcher executable')
+if info.get('LSUIElement') or info.get('LSBackgroundOnly'):
+    errors.append('Zero-K launcher must appear as a regular macOS application')
+resources = app / 'Contents/Resources'
+for name in ('Assets.car', 'Zero-K.icns'):
+    if not (resources / name).is_file():
+        errors.append('Missing graphical launcher resource: ' + name)
 if info.get('LSApplicationCategoryType') != 'public.app-category.strategy-games':
     errors.append('Missing strategy game application category')
 if info.get('LSSupportsGameMode') is not True:

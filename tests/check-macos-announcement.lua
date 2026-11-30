@@ -22,49 +22,6 @@ for key, choice in pairs(defaultChoices) do
 end
 config = {}
 
-for _, platform in ipairs({"MacOS", "MacOSX", "Windows", "Linux"}) do
-	Platform = {osFamily = platform}
-	local settings, names, defaults = dofile("external/chobby/LuaMenu/configs/gameConfig/zk/settingsMenu.lua")
-	for key, defaultChoice in pairs(defaultChoices) do
-		if platform == "MacOS" or platform == "MacOSX" then
-			local setting = assert(names[key])
-			assert(defaults[key] == defaultChoice)
-			assert(settings[2].name == "Game")
-			assert(settings[2].settings[1] == setting or settings[2].settings[2] == setting)
-			assert(settings[2].presets[1].settings[key] == defaultChoice)
-			for _, choice in ipairs({"Off", "On"}) do
-				setting.optionNames[choice].applyFunction()
-				assert(config[key] == (choice == "On" and 1 or 0))
-				assert(setting.defaultFunction() == choice)
-			end
-			config[key] = nil
-		else
-			assert(not names[key] and not defaults[key])
-		end
-	end
-end
-
--- Saved lobby choices must be reapplied to engine config on the next launch.
-LCS = {class = function() return setmetatable({}, {__call = function(self) return self end}) end}
-LUA_DIRNAME = "LuaMenu/"
-VFS = {Include = function(path)
-	if path:find("springsettingsChanges.lua", 1, true) then return {}, {}, {}, {}, 1 end
-end}
-dofile("external/chobby/LuaMenu/widgets/chobby/components/configuration.lua")
-Platform = {osFamily = "MacOS"}
-local _, names = dofile("external/chobby/LuaMenu/configs/gameConfig/zk/settingsMenu.lua")
-local configuration = setmetatable({
-	gameConfig = {settingsNames = {MacAnnounceChat = names.MacAnnounceChat, MacAnnounceMarker = names.MacAnnounceMarker}},
-	noNaiveConfigOverride = {settingsMenuValues = true}, channels = {}, game_settings = {},
-	settingsMenuValues = {}, listeners = {},
-}, {__index = Configuration})
-for _, choice in ipairs({"Off", "On"}) do
-	configuration:SetConfigData({settingsMenuValues = {MacAnnounceChat = choice, MacAnnounceMarker = choice}})
-	local expected = choice == "On" and 1 or 0
-	assert(config.MacAnnounceChat == expected and config.MacAnnounceMarker == expected)
-end
-config = {}
-
 local function loadGame(args)
 	args = args or {}
 	local state = {chat = {}, markers = {}, units = args.units or {11}}
@@ -133,11 +90,41 @@ for chat = 0, 1 do
 		w:GameFrame(31)
 		assert(#state.chat == chat and #state.markers == markerEnabled)
 		if chat == 1 then
-			assert(state.chat[1] == "say Playing on ZkMacOS; sorry if technical issues disconnect me.")
+			assert(state.chat[1] == "say Playing on macOS; sorry if technical issues disconnect me.")
 		end
 	end
 end
 config = {}
+
+-- Change the file after the widget has loaded and again before the delayed marker.
+local preferences = os.tmpname()
+local open = io.open
+io.open = function(path, mode)
+	return open(path == "macos-start-messages.cfg" and preferences or path, mode)
+end
+local function writePreferences(chat, marker, wording)
+	local file = assert(open(preferences, "w"))
+	assert(file:write(("MacAnnounceChat = %d\nMacAnnounceMarker = %d\nMacAnnounceWording = %d\n"):format(chat, marker, wording or 0)))
+	file:close()
+end
+state, w = loadGame()
+writePreferences(1, 1, 1)
+w:GameStart()
+w:GameFrame(1)
+assert(state.chat[1] == "say Playing on ZkMacOS; sorry if technical issues disconnect me.")
+writePreferences(0, 0)
+w:GameFrame(31)
+assert(#state.markers == 0 and state.removed)
+
+state, w = loadGame()
+w:GameStart()
+w:GameFrame(1)
+assert(#state.chat == 0)
+writePreferences(0, 1, 2)
+w:GameFrame(31)
+assert(state.markers[1][4] == "Playing on a laptop" and state.removed)
+os.remove(preferences)
+io.open = open
 
 -- Spawn can arrive after GameStart; ignore ordinary units and teammates' commanders.
 state, w = loadGame({units = {10, 11}, originalTeam = 3, owners = {[11] = 2, [12] = 3}})

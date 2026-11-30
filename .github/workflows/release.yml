@@ -125,9 +125,11 @@ jobs:
           luajit tests/check-gpu-sharing-settings.lua
           uv run --no-project --python python3 python tests/check-cask.py
           uv run --no-project --python python3 python tests/check-release-version.py
-          swiftc -D UPDATE_CHECK_TESTS -framework AppKit -F .cache/sparkle-2.10.1 -framework Sparkle \
+          swiftc -D UPDATE_CHECK_TESTS -D ZKMACOS_PACKAGED -D ZKMACOS_RELEASE \
+            -framework AppKit -F .cache/sparkle-2.10.1 -framework Sparkle \
             -Xlinker -rpath -Xlinker "$PWD/.cache/sparkle-2.10.1" \
-            app/main.swift app/CrashReporting.swift tests/check-updates.swift -o build/check-updates
+            app/main.swift app/Launcher/ZkMacOS/{GameFiles,GraphicalLauncher,ZeroKCompatibility,CrashReporting}.swift \
+            tests/check-updates.swift -o build/check-updates
           build/check-updates
           uv run --no-project --python python3 --with cryptography==46.0.3 python tests/check-appcast.py
           uv run --no-project --python python3 --with cryptography==46.0.3 --with rich==14.2.0 python tests/check-local-release.py

@@ -46,6 +46,10 @@ struct CrashReportChecks {
             return bytes
         }
         let event = CrashReporting.crashEvent(report(), bundle: bundle)!
+        precondition((event["tags"] as? [String: String])?["source"] == "game")
+        let executable = bundle.appendingPathComponent("Contents/MacOS/Zero-K").path
+        let launcherCrash = CrashReporting.crashEvent(report(path: executable, image: executable), bundle: bundle)
+        precondition((launcherCrash?["tags"] as? [String: String])?["source"] == "launcher")
         let encoded = String(data: try! JSONSerialization.data(withJSONObject: event), encoding: .utf8)!
         for secret in ["private-user", "private-name", "private-chat", "/Applications/", "userID", "asi"] {
             precondition(!encoded.contains(secret), "Private fields must not be copied")
@@ -94,7 +98,10 @@ struct CrashReportChecks {
         let enabled = CrashReporting(data: directory, defaults: defaults, configuration: transport)
         precondition(!enabled.disabled && enabled.automatic("MacAutomaticErrorReporting"))
         write(1)
-        precondition(!enabled.disabled, "Disabling is latched at launch")
+        precondition(!enabled.automatic("MacAutomaticErrorReporting"))
+        _ = enabled.queue.sync { enabled.send(["message": "blocked after opt-out"], key: "opt-out") }
+        precondition(ReportTransport.requests == 0)
+        write(0)
         enabled.queue.sync {
             enabled.send(["message": "transport verification"], key: "once")
             enabled.send(["message": "transport verification"], key: "once")
@@ -122,14 +129,38 @@ struct CrashReportChecks {
         precondition(reporter.gameContext(incident: now.addingTimeInterval(60)) == nil)
         let selected = reporter.reportFiles(Set(["Replay"]), incident: now)
         precondition(selected.bytes["replay.sdfz"] == Data("test replay".utf8))
+        precondition(reporter.reportFiles([], incident: now).match == nil, "Game details require replay opt-in")
         precondition(reporter.attachmentDefaults() == saved, "Manual selection must not mutate settings")
+        reporter.recordLauncherError(.startGame)
+        reporter.queue.sync {}
+        precondition(ReportTransport.requests == 2, "Launcher errors are opt-in too")
+        write(0)
+        reporter.recordLauncherError(.startGame)
+        reporter.queue.sync {}
+        let launcherEnvelope = String(data: ReportTransport.bodies.last!, encoding: .utf8)!
+        precondition(ReportTransport.requests == 3 && launcherEnvelope.contains("\"launcher\""))
+        precondition(!launcherEnvelope.contains("match-123") && !launcherEnvelope.contains("Test map"))
+        let log = directory.appendingPathComponent("infolog.txt")
+        try! "[MacEGLBridge] eglInitialize failed: stale session\n".write(to: log, atomically: true, encoding: .utf8)
+        reporter.gameWillLaunch()
+        reporter.scan()
+        reporter.queue.sync {}
+        precondition(ReportTransport.requests == 3, "Launching a game must not replay older logs")
+        try! "[f=900] [MacEGLBridge] eglInitialize failed: private text\n".write(to: log, atomically: true, encoding: .utf8)
+        reporter.scan()
+        reporter.queue.sync {}
+        let gameEnvelope = String(data: ReportTransport.bodies.last!, encoding: .utf8)!
+        precondition(ReportTransport.requests == 4 && gameEnvelope.contains("\"game\""))
+        precondition(!gameEnvelope.contains("private text") && !gameEnvelope.contains("game_seconds") && !gameEnvelope.contains("match-123"))
         let clean = CrashReporting.sanitizedConfiguration(["Password": "private-secret", "token": "private-secret", "MacHDR": "1", "nested": ["username": "private-name"]]) as! [String: Any]
         precondition(clean["Password"] == nil && clean["token"] == nil && clean["MacHDR"] as? String == "1")
         var escaping = context
         escaping["replay"] = "../outside.sdfz"
         try! JSONSerialization.data(withJSONObject: escaping).write(to: directory.appendingPathComponent("macos-report-game.json"))
         precondition(reporter.reportFiles(Set(["Replay"]), incident: now).bytes.isEmpty)
-        let url = reporter.issueURL(incident: now, id: "test-event-id", notes: "replay.sdfz")
+        let withoutMatch = reporter.issueURL(id: nil, notes: "")
+        precondition(!withoutMatch.absoluteString.contains("match-123"))
+        let url = reporter.issueURL(id: "test-event-id", notes: "replay.sdfz", match: selected.match)
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
         precondition(query.first { $0.name == "template" }?.value == "bug-report.yml")
         precondition(query.first { $0.name == "environment" }!.value!.contains("Test mod"))
@@ -145,6 +176,6 @@ struct CrashReportChecks {
             precondition((defaults.stringArray(forKey: "MacOSReportedIncidents") ?? []).contains("live-verification"))
             print("Sentry accepted the explicitly marked synthetic verification event")
         }
-        print("Crash attribution, privacy, restart-latched disable and transport checks passed")
+        print("Crash attribution, launcher and game consent, privacy, and transport checks passed")
     }
 }

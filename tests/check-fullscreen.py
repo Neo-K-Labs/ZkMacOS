@@ -22,9 +22,10 @@ def function(signature):
     return source[start:end]
 
 
-methods = '\n'.join(function(name) for name in (
+methods = function('enum class MacWindowMode') + ';\n' + '\n'.join(function(name) for name in (
     'static uint32_t GetFullScreenFlag(', 'static bool IsBorderlessFullScreen(',
-    'void CGlobalRendering::SetWindowAttributes(', 'void CGlobalRendering::SaveWindowPosAndSize(',
+    'void CGlobalRendering::SetWindowAttributes(', 'void CGlobalRendering::SetFullScreen(',
+    'void CGlobalRendering::SaveWindowPosAndSize(',
 ))
 harness = r'''
 #include <algorithm>
@@ -36,8 +37,12 @@ harness = r'''
 #include <vector>
 #ifdef NATIVE_FULLSCREEN_TEST
 #include <SDL.h>
+#include <SDL_syswm.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #else
-constexpr uint32_t SDL_WINDOW_FULLSCREEN = 1, SDL_WINDOW_FULLSCREEN_DESKTOP = 0x1001, SDL_WINDOW_MINIMIZED = 0x40;
+constexpr uint32_t SDL_WINDOW_FULLSCREEN = 1, SDL_WINDOW_FULLSCREEN_DESKTOP = 0x1001;
+constexpr uint32_t SDL_WINDOW_MINIMIZED = 0x40, SDL_WINDOW_MAXIMIZED = 0x80;
 constexpr int SDL_FALSE = 0, SDL_TRUE = 1;
 struct SDL_Window { uint32_t flags = 0; };
 struct SDL_Rect { int x, y, w, h; };
@@ -68,16 +73,18 @@ struct Config {
     std::map<std::string, int> values;
     bool GetBool(const char* key) { return values[key]; }
     int GetInt(const char* key) { return values[key]; }
-    void Set(const char* key, int value, bool, bool) { values[key] = value; }
+    void Set(const char* key, int value, bool, bool = true) { values[key] = value; }
 } config, *configHandler = &config;
 struct CGlobalRendering {
     bool borderless = false, fullScreen = false;
+    bool macWindowModeOverride = false;
     int winPosX = 100, winPosY = 100, winSizeX = 800, winSizeY = 600, numDisplays = 1;
     int2 minRes = {400, 300};
     SDL_Window* sdlWindow;
     int2 GetMaxWinRes() const { return {1920, 1080}; }
-    int2 GetCfgWinRes() const { return {config.values["width"], config.values["height"]}; }
+    int2 GetCfgWinRes(bool) const { return {config.values["width"], config.values["height"]}; }
     void GetWindowPosSizeBounded(int&, int&, int&, int&) const {}
+    void SetFullScreen(bool, bool);
     void SetWindowAttributes(SDL_Window*);
     void SaveWindowPosAndSize();
 };
@@ -109,6 +116,35 @@ int main() {
     SDL_GetWindowPosition(gr.sdlWindow, &x, &y); SDL_GetWindowSize(gr.sdlWindow, &w, &h);
     assert(!(SDL_GetWindowFlags(gr.sdlWindow) & SDL_WINDOW_FULLSCREEN));
     assert(x == oldX && y == oldY && w == oldW && h == oldH);
+    SDL_SysWMinfo info = {};
+    SDL_VERSION(&info.version);
+    assert(SDL_GetWindowWMInfo(gr.sdlWindow, &info) && info.subsystem == SDL_SYSWM_COCOA);
+    auto toggleFullscreen = reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend);
+    for (bool fullscreen : {true, false}) {
+        toggleFullscreen(reinterpret_cast<id>(info.info.cocoa.window), sel_registerName("toggleFullScreen:"), nullptr);
+        for (int i = 0; i < 150; ++i) {
+            SDL_PumpEvents();
+            SDL_Delay(10);
+        }
+        gr.SaveWindowPosAndSize();
+        assert(config.values["MacWindowMode"] == (fullscreen ? 1 : 0));
+        gr.SetFullScreen(false, false);
+        assert(gr.fullScreen == fullscreen);
+    }
+    SDL_MaximizeWindow(gr.sdlWindow);
+    for (int i = 0; i < 60; ++i) {
+        SDL_PumpEvents();
+        SDL_Delay(10);
+    }
+    gr.SaveWindowPosAndSize();
+    assert(config.values["MacWindowMode"] == 2);
+    SDL_RestoreWindow(gr.sdlWindow);
+    for (int i = 0; i < 60; ++i) {
+        SDL_PumpEvents();
+        SDL_Delay(10);
+    }
+    gr.SaveWindowPosAndSize();
+    assert(config.values["MacWindowMode"] == 0);
     SDL_DestroyWindow(gr.sdlWindow); SDL_Quit();
     std::puts("PASS: native Cocoa fullscreen, repeated apply, window geometry restoration");
 #else
@@ -131,18 +167,29 @@ int main() {
     config.values["XResolutionWindowed"] = 800;
     gr.SaveWindowPosAndSize();
     assert(config.values["XResolutionWindowed"] == 800);
+    assert(config.values["MacWindowMode"] == 1);
+    gr.SetFullScreen(false, false); assert(gr.fullScreen);
     // Native titlebar fullscreen also leaves the windowed profile intact.
     gr.borderless = false; gr.fullScreen = false;
     gr.SaveWindowPosAndSize();
     assert(config.values["XResolutionWindowed"] == 800);
     // A failed transition must not resize or reposition the still-fullscreen window.
-    calls.clear(); failFullscreen = true; config.values["WindowBorderless"] = 0;
+    calls.clear(); failFullscreen = true; config.values["WindowBorderless"] = 0; config.values["Fullscreen"] = 0;
     gr.SetWindowAttributes(&window);
     assert(calls == std::vector<std::string>{"exit"});
     failFullscreen = false; window.flags = SDL_WINDOW_MINIMIZED;
     gr.SaveWindowPosAndSize(); assert(config.values["XResolutionWindowed"] == 800);
+    assert(config.values["MacWindowMode"] == 1);
+    window.flags = SDL_WINDOW_MAXIMIZED;
+    gr.SaveWindowPosAndSize(); assert(config.values["MacWindowMode"] == 2);
+    assert(config.values["XResolutionWindowed"] == 800);
     window.flags = 0; gr.winSizeX = 900;
     gr.SaveWindowPosAndSize(); assert(config.values["XResolutionWindowed"] == 900);
+    assert(config.values["MacWindowMode"] == 0);
+    gr.SetFullScreen(false, false); assert(!gr.fullScreen);
+    gr.SetFullScreen(false, true); assert(gr.fullScreen);
+    window.flags = SDL_WINDOW_FULLSCREEN_DESKTOP;
+    gr.SaveWindowPosAndSize(); assert(config.values["MacWindowMode"] == 0);
     std::puts("PASS: fullscreen transitions, repeated apply, secondary display, failure and saved geometry");
 #endif
 }
@@ -154,6 +201,6 @@ with tempfile.TemporaryDirectory(prefix='zk-fullscreen-') as folder:
     command = ['clang++', '-std=c++20', '-Wall', '-Wextra', '-Wno-unused-parameter', str(cpp), '-o', str(folder / 'probe')]
     if args.native:
         flags = subprocess.check_output(['sdl2-config', '--cflags', '--libs'], text=True).split()
-        command += ['-DNATIVE_FULLSCREEN_TEST'] + flags
+        command += ['-DNATIVE_FULLSCREEN_TEST', '-lobjc'] + flags
     subprocess.run(command, check=True)
     subprocess.run([str(folder / 'probe')], check=True, timeout=30)

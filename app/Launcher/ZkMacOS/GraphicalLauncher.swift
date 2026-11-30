@@ -1,0 +1,681 @@
+import AppKit
+import Combine
+import IOKit.ps
+import SwiftUI
+#if ZKMACOS_PACKAGED
+import Sparkle
+#endif
+
+@MainActor
+final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject {
+    static let discordInvite = "https://nk.smkt.ca"
+    static let discordPromptSeenKey = "hasSeenDiscordSupportPrompt"
+
+    enum Compatibility: Equatable {
+        case idle, checking, ready
+        case outdated([String])
+        case unavailable(String)
+    }
+
+    enum Preference: String, CaseIterable {
+        case startOnLaunch = "startZeroKAutomatically"
+        case keepLauncherOpen
+        case closeOnGameExit = "closeLauncherOnGameExit"
+        case steamLogin
+        case startSteam = "startSteamAutomatically"
+        case closeSteam = "closeSteamAutomatically"
+        case showLauncherVersion
+
+        var defaultValue: Bool {
+            self == .keepLauncherOpen || self == .steamLogin || self == .startSteam || self == .showLauncherVersion
+        }
+    }
+
+    @Published private(set) var compatibility: Compatibility = .idle
+    @Published private(set) var gameRunning = false
+    @Published private(set) var launching = false
+    @Published private(set) var installingUpdate = false
+    @Published private(set) var updatesAvailable = false
+    @Published private(set) var canCheckForUpdates = false
+    @Published private(set) var automaticChecks = false
+    @Published private(set) var announcesInChat = false
+    @Published private(set) var marksStartLocation = true
+    @Published private(set) var announcementWording: GameFiles.AnnouncementWording = .macOS
+    @Published private(set) var settingsError: String?
+    @Published private(set) var gameSettingsError: String?
+    @Published private(set) var launchError: String?
+    @Published private(set) var closeLauncherWindow = false
+    @Published private var gameValues: [GameFiles.GameSetting: Double] = [:]
+    @Published private var gameSettingRequests: [GameFiles.GameSetting: String] = [:]
+
+    let game = GameFiles.locate()
+    private var process: Process?
+    private var startedSteam: NSRunningApplication?
+    private var handledStartup = false
+    private var acknowledgedStartupNotices = false
+    private var gameTimer: Timer?
+    private var recoveryTimer: Timer?
+    private var reportTimer: Timer?
+    private var reporting: CrashReporting?
+    private var pendingInstall: (() -> Void)?
+    private let fetchRequirements: @Sendable (String) async throws -> ZeroKCompatibility.Requirements
+    private let preferences: UserDefaults
+    private let isOnBattery: @MainActor () -> Bool
+    private let terminateLauncher: @MainActor () -> Void
+
+    override convenience init() {
+        self.init(fetchRequirements: { try await ZeroKCompatibility.fetchRequirements(chobbyRevision: $0) })
+    }
+
+    init(fetchRequirements: @escaping @Sendable (String) async throws -> ZeroKCompatibility.Requirements,
+         preferences: UserDefaults = .standard,
+         isOnBattery: @escaping @MainActor () -> Bool = {
+             guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+                   let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+             return source as String == kIOPSBatteryPowerValue
+         },
+         terminateLauncher: @escaping @MainActor () -> Void = { NSApplication.shared.terminate(nil) }) {
+        self.fetchRequirements = fetchRequirements
+        self.preferences = preferences
+        self.isOnBattery = isOnBattery
+        self.terminateLauncher = terminateLauncher
+        super.init()
+    }
+
+    private func enabled(_ preference: Preference) -> Bool {
+        let key = preference.rawValue
+        return preferences.object(forKey: key) == nil ? preference.defaultValue : preferences.bool(forKey: key)
+    }
+
+    var version: String {
+        (game?.bundle ?? .main).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
+    }
+
+    #if ZKMACOS_PACKAGED
+    private let updateRequestID = UUID().uuidString
+    private lazy var updaterController = SPUStandardUpdaterController(
+        startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+    private var updateObservation: NSKeyValueObservation?
+    private var automaticChecksObservation: NSKeyValueObservation?
+    private var recoveryUpdatePending = false
+    private var recoveryUpdateFound = false
+    #endif
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        umask(0o077)
+        refreshGameState()
+        startReporting()
+        reportTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async { self?.reporting?.scan() }
+        }
+        Task { await handleStartup() }
+        if let game {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(displaySettingApplied),
+                name: Notification.Name("org.zerok.macos.displaySettingApplied"), object: game.displaySettingsID
+            )
+        }
+        #if ZKMACOS_PACKAGED
+        guard Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil else { return }
+        let notifications = DistributedNotificationCenter.default()
+        notifications.addObserver(self, selector: #selector(checkForUpdates),
+                                  name: Notification.Name("org.zerok.macos.checkForUpdates"), object: updateRequestID)
+        notifications.addObserver(self, selector: #selector(toggleAutomaticChecks),
+                                  name: Notification.Name("org.zerok.macos.toggleAutomaticChecks"), object: updateRequestID)
+        notifications.addObserver(self, selector: #selector(requestAutomaticChecks),
+                                  name: Notification.Name("org.zerok.macos.requestAutomaticChecks"), object: updateRequestID)
+        updaterController.startUpdater()
+        updatesAvailable = true
+        updateObservation = updaterController.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
+            let canCheck = updater.canCheckForUpdates
+            DispatchQueue.main.async { self?.canCheckForUpdates = canCheck }
+        }
+        automaticChecksObservation = updaterController.updater.observe(\.automaticallyChecksForUpdates, options: [.new]) { [weak self] updater, _ in
+            let enabled = updater.automaticallyChecksForUpdates
+            DispatchQueue.main.async {
+                guard let self, self.automaticChecks != enabled else { return }
+                self.requestAutomaticChecks()
+            }
+        }
+        requestAutomaticChecks()
+        #endif
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        refreshGameState()
+        loadAnnouncements()
+        loadGameSettings()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        launching || isGameProcessRunning() ? .terminateCancel : .terminateNow
+    }
+
+    private func startReporting(discardEarlierReports: Bool = false) {
+        reporting?.stop()
+        let profile = game ?? GameFiles(bundle: .main)
+        let reporter = CrashReporting(data: profile.data, bundle: Bundle.main.bundleURL, defaults: preferences,
+                                      discardEarlierReports: discardEarlierReports)
+        reporting = reporter
+        reporter.scan(allowPrompt: true)
+    }
+
+    func reportBug() {
+        if reporting == nil { startReporting() }
+        reporting?.reportBug()
+    }
+
+    func recordLauncherError(_ error: CrashReporting.LauncherError) {
+        reporting?.recordLauncherError(error)
+    }
+
+    func handleStartup() async {
+        guard !handledStartup else { return }
+        handledStartup = true
+        migrateSteamLoginPreference()
+        do {
+            if let game, try acknowledgeStartupNotices(for: game), enabled(.startOnLaunch), !isGameProcessRunning() {
+                await launchGame()
+                return
+            }
+        } catch {
+            launchError = error.localizedDescription
+        }
+        await checkCompatibility()
+    }
+
+    private func migrateSteamLoginPreference() {
+        let key = Preference.steamLogin.rawValue
+        guard preferences.object(forKey: key) == nil, let game else { return }
+        let file = game.data.appendingPathComponent("LuaMenu/Config/IGL_data.lua")
+        guard let config = try? String(contentsOf: file, encoding: .utf8),
+              let match = config.firstMatch(of: #/(?m)^\h*wantAuthenticateWithSteam\h*=\h*(true|false)\h*,?\h*$/#) else { return }
+        preferences.set(match.1 == "true", forKey: key)
+    }
+
+    func launchGame() async {
+        launchError = nil
+        do {
+            if try await play(), gameRunning, !enabled(.keepLauncherOpen) { closeLauncherWindow = true }
+        } catch {
+            recordLauncherError(.startGame)
+            launchError = error.localizedDescription
+        }
+    }
+
+    func consumeCloseLauncherWindow() {
+        closeLauncherWindow = false
+    }
+
+    func stopGame() {
+        launchError = nil
+        do {
+            try killGame()
+        } catch {
+            recordLauncherError(.stopGame)
+            launchError = "Couldn’t stop Zero-K. \(error.localizedDescription)"
+        }
+    }
+
+    @discardableResult
+    func checkCompatibility() async -> Bool {
+        guard compatibility != .checking else { return false }
+        guard let game else {
+            #if ZKMACOS_PACKAGED
+            compatibility = .unavailable("The bundled Zero-K engine is missing. Reinstall ZkMacOS.")
+            #else
+            compatibility = .unavailable("Build the local game with scripts/build-app.sh --dev, then reopen the launcher.")
+            #endif
+            setRecoverySchedule(active: false)
+            return false
+        }
+        guard ZeroKCompatibility.checksEnabled else {
+            compatibility = .ready
+            setRecoverySchedule(active: false)
+            return true
+        }
+        guard let baseline = try? ZeroKCompatibility.Baseline.load(from: game.resources) else {
+            compatibility = .unavailable("This build is missing its version information. Rebuild or reinstall ZkMacOS.")
+            setRecoverySchedule(active: false)
+            return false
+        }
+
+        compatibility = .checking
+        do {
+            let latest = try await fetchRequirements(baseline.chobby.upstreamBase)
+            let mismatches = baseline.mismatches(with: latest)
+            compatibility = mismatches.isEmpty ? .ready : .outdated(mismatches)
+            setRecoverySchedule(active: !mismatches.isEmpty)
+            return mismatches.isEmpty
+        } catch {
+            compatibility = .unavailable("Couldn’t verify the current Zero-K versions. Check your connection and try again.")
+            setRecoverySchedule(active: true)
+            return false
+        }
+    }
+
+    var usesRecoverySchedule: Bool { recoveryTimer != nil }
+
+    private func setRecoverySchedule(active: Bool) {
+        guard active != usesRecoverySchedule else { return }
+        if active {
+            let timer = Timer(timeInterval: 30 * 60, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.usesRecoverySchedule else { return }
+                    await self.checkCompatibility()
+                    #if ZKMACOS_PACKAGED
+                    self.requestRecoveryUpdateCheck()
+                    #endif
+                }
+            }
+            recoveryTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+            #if ZKMACOS_PACKAGED
+            requestRecoveryUpdateCheck()
+            #endif
+        } else {
+            recoveryTimer?.invalidate()
+            recoveryTimer = nil
+            #if ZKMACOS_PACKAGED
+            recoveryUpdatePending = false
+            if updatesAvailable { updaterController.updater.resetUpdateCycle() }
+            #endif
+        }
+    }
+
+    func play() async throws -> Bool {
+        guard !launching, !installingUpdate, pendingInstall == nil, compatibility != .checking else { return false }
+        refreshGameState()
+        guard !gameRunning else { return false }
+
+        launching = true
+        defer {
+            launching = false
+            refreshGameState()
+        }
+        guard await checkCompatibility(), let game, !installingUpdate else { return false }
+        guard try acknowledgeStartupNotices(for: game) else { return false }
+        try game.prepare()
+        try game.migrateMapCacheLimit()
+        try game.clearStreamedMaps()
+        if isOnBattery() { showBatteryWarning() }
+
+        let steamLogin = enabled(.steamLogin)
+        let steam = steamLogin && enabled(.startSteam) ? await startSteamIfNeeded() : nil
+        var launchEnvironment = [
+            "ZEROK_STEAM_LOGIN": steamLogin ? "1" : "0",
+            "ZEROK_WAIT_FOR_STEAM": steam == nil ? "0" : "1"
+        ]
+
+        #if ZKMACOS_PACKAGED
+        if updatesAvailable {
+            launchEnvironment["ZEROK_UPDATE_REQUEST_ID"] = updateRequestID
+            launchEnvironment["ZEROK_AUTOMATIC_UPDATE_CHECKS"] = automaticChecks ? "1" : "0"
+        }
+        #endif
+        reporting?.gameWillLaunch()
+        do {
+            let (child, output) = try game.makeProcess(engineOnly: false, extraEnvironment: launchEnvironment)
+            try game.start(child, output: output, engineOnly: false)
+            process = child
+            startedSteam = steam
+        } catch {
+            closeSteamIfRequested(steam)
+            throw error
+        }
+        return true
+    }
+
+    private func startSteamIfNeeded() async -> NSRunningApplication? {
+        let steamID = "com.valvesoftware.steam"
+        let workspace = NSWorkspace.shared
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: steamID).isEmpty,
+              let steam = workspace.urlForApplication(withBundleIdentifier: steamID) else { return nil }
+        let options = NSWorkspace.OpenConfiguration()
+        options.arguments = ["-silent"]
+        options.activates = false
+        options.hides = true
+        let requestedAt = Date()
+        guard let application = try? await workspace.openApplication(at: steam, configuration: options),
+              let launchedAt = application.launchDate, launchedAt >= requestedAt else { return nil }
+        return application
+    }
+
+    private func closeSteamIfRequested(_ steam: NSRunningApplication?) {
+        if enabled(.closeSteam), let steam, !steam.isTerminated { steam.terminate() }
+    }
+
+    private func acknowledgeStartupNotices(for game: GameFiles) throws -> Bool {
+        if acknowledgedStartupNotices { return true }
+        guard try game.acknowledgeStartupWarning() else { return false }
+        showDiscordInviteIfNeeded()
+        acknowledgedStartupNotices = true
+        return true
+    }
+
+    private func showDiscordInviteIfNeeded() {
+        guard !preferences.bool(forKey: Self.discordPromptSeenKey) else { return }
+
+        let alert = NSAlert()
+        alert.messageText = "ZkMacOS Discord"
+        alert.informativeText = "Join the ZkMacOS Discord server for support, feature requests, downtime alerts, update notifications, etc."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "No thanks").keyEquivalent = "\u{1b}"
+        NSApplication.shared.activate()
+        let response = alert.runModal()
+        preferences.set(true, forKey: Self.discordPromptSeenKey)
+
+        if response == .alertFirstButtonReturn, let invite = URL(string: Self.discordInvite) {
+            NSWorkspace.shared.open(invite)
+        }
+    }
+
+    private func showBatteryWarning() {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "You’re playing on battery power"
+        alert.informativeText = "Zero-K can run much slower on battery power and drain your battery quickly. We strongly recommend plugging in your Mac while playing."
+        alert.addButton(withTitle: "OK")
+        NSApplication.shared.activate()
+        alert.runModal()
+    }
+
+    func killGame() throws {
+        defer { refreshGameState() }
+        guard let game else { return }
+        if let process, process.isRunning {
+            try GameFiles.forceStop(process.processIdentifier)
+        }
+        try GameFiles.stopBundledProcesses(in: game.bundle.bundleURL)
+    }
+
+    var canCleanGameFiles: Bool {
+        game != nil && !gameRunning && !launching && !installingUpdate
+    }
+
+    func openGameDataFolder() throws {
+        guard let game else { return }
+        try FileManager.default.createDirectory(at: game.data, withIntermediateDirectories: true)
+        guard NSWorkspace.shared.open(game.data) else {
+            throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: game.data])
+        }
+    }
+
+    func cleanGameFiles(_ action: GameFiles.MaintenanceAction) throws -> Int? {
+        refreshGameState()
+        guard canCleanGameFiles, let game else { return nil }
+        return try game.moveToTrash(action)
+    }
+
+    func resetSettings(_ groups: Set<GameFiles.SettingsReset>) throws -> Bool {
+        refreshGameState()
+        guard !groups.isEmpty, canCleanGameFiles, let game else { return false }
+        try game.resetSettings(groups)
+
+        if groups.contains(.launcher) {
+            for preference in Preference.allCases {
+                preferences.set(preference.defaultValue, forKey: preference.rawValue)
+            }
+            preferences.removeObject(forKey: Self.discordPromptSeenKey)
+            if updatesAvailable {
+                setAutomaticChecks(Bundle.main.object(forInfoDictionaryKey: "SUEnableAutomaticChecks") as? Bool ?? true)
+            } else {
+                preferences.removeObject(forKey: "SUEnableAutomaticChecks")
+            }
+        }
+        if groups.contains(.game) {
+            UserDefaults.standard.removeObject(forKey: GameFiles.legacyMapCacheLimitKey)
+            loadAnnouncements()
+        }
+        if groups.contains(.game) || groups.contains(.telemetry) {
+            gameSettingRequests.removeAll()
+            gameSettingsError = nil
+            loadGameSettings()
+        }
+        if groups.contains(.telemetry) {
+            startReporting(discardEarlierReports: true)
+        }
+        return true
+    }
+
+    func loadAnnouncements() {
+        guard let game else { return }
+        do {
+            let settings = try game.announcements()
+            announcesInChat = settings.values[.chat] == true
+            marksStartLocation = settings.values[.marker] == true
+            announcementWording = settings.wording
+            settingsError = nil
+        } catch {
+            settingsError = error.localizedDescription
+        }
+    }
+
+    func setAnnouncement(_ setting: GameFiles.Announcement, enabled: Bool) {
+        guard let game, !installingUpdate else { return }
+        do {
+            try game.setAnnouncement(setting, enabled: enabled)
+            loadAnnouncements()
+        } catch {
+            settingsError = error.localizedDescription
+        }
+    }
+
+    func setAnnouncementWording(_ wording: GameFiles.AnnouncementWording) {
+        guard let game, !installingUpdate else { return }
+        do {
+            try game.setAnnouncementWording(wording)
+            loadAnnouncements()
+        } catch {
+            settingsError = error.localizedDescription
+        }
+    }
+
+    func loadGameSettings() {
+        guard let game else { return }
+        do {
+            if !gameRunning && !launching && !installingUpdate { try game.migrateMapCacheLimit() }
+            let values = try game.gameSettings()
+            if values != gameValues { gameValues = values }
+        } catch {
+            gameSettingsError = error.localizedDescription
+        }
+    }
+
+    func gameValue(_ setting: GameFiles.GameSetting) -> Double {
+        gameValues[setting] ?? setting.defaultValue
+    }
+
+    func canEditGameSetting(_ setting: GameFiles.GameSetting) -> Bool {
+        guard game != nil, !launching, !installingUpdate, gameSettingRequests[setting] == nil else { return false }
+        if !gameRunning { return true }
+        return !setting.needsRestart && (setting != .retina || gameValue(.retina) != 0)
+    }
+
+    func setGameSetting(_ setting: GameFiles.GameSetting, value: Double) {
+        guard let game, setting.accepts(value) else { return }
+        refreshGameState()
+        guard canEditGameSetting(setting), !(gameRunning && setting == .retina && value == 0) else { return }
+        gameSettingsError = nil
+        if gameRunning {
+            let request = UUID().uuidString
+            gameSettingRequests[setting] = request
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name("org.zerok.macos.setDisplaySetting"), object: game.displaySettingsID,
+                userInfo: ["key": setting.rawValue, "value": value, "request": request], deliverImmediately: true
+            )
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, gameSettingRequests[setting] == request else { return }
+                gameSettingRequests[setting] = nil
+                loadGameSettings()
+                gameSettingsError = "Zero-K didn’t confirm the change. Try again when it finishes loading."
+            }
+        } else {
+            do {
+                try game.setGameSetting(setting, value: value)
+                loadGameSettings()
+                if setting == .disableTelemetry { startReporting(discardEarlierReports: true) }
+            } catch {
+                gameSettingsError = error.localizedDescription
+                recordLauncherError(.saveSettings)
+            }
+        }
+    }
+
+    @objc private func displaySettingApplied(_ notification: Notification) {
+        guard let request = notification.userInfo?["request"] as? String,
+              let entry = gameSettingRequests.first(where: { $0.value == request }) else { return }
+        gameSettingRequests[entry.key] = nil
+        loadGameSettings()
+    }
+
+    @objc func checkForUpdates() {
+        #if ZKMACOS_PACKAGED
+        guard updatesAvailable, updaterController.updater.canCheckForUpdates else { return }
+        updaterController.checkForUpdates(nil)
+        #endif
+    }
+
+    func setAutomaticChecks(_ enabled: Bool) {
+        #if ZKMACOS_PACKAGED
+        guard updatesAvailable else { return }
+        updaterController.updater.automaticallyChecksForUpdates = enabled
+        requestAutomaticChecks()
+        #endif
+    }
+
+    func deferInstallationUntilGameExits(_ install: @escaping () -> Void) -> Bool {
+        installingUpdate = true
+        guard launching || isGameProcessRunning() else { return false }
+        pendingInstall = install
+        startGameTimer()
+        return true
+    }
+
+    private func isGameProcessRunning() -> Bool {
+        if process?.isRunning == true { return true }
+        return game.map { GameFiles.isRunning(in: $0.bundle.bundleURL) } ?? false
+    }
+
+    private func refreshGameState() {
+        let wasRunning = gameRunning
+        gameRunning = isGameProcessRunning()
+        if gameRunning || (launching && pendingInstall != nil) {
+            if gameRunning { loadGameSettings() }
+            startGameTimer()
+            return
+        }
+
+        process = nil
+        gameTimer?.invalidate()
+        gameTimer = nil
+        closeSteamIfRequested(startedSteam)
+        startedSteam = nil
+        if wasRunning {
+            closeLauncherWindow = false
+            loadAnnouncements()
+            loadGameSettings()
+            do {
+                try game?.clearStreamedMaps()
+            } catch {
+                gameSettingsError = error.localizedDescription
+            }
+        }
+        if let install = pendingInstall {
+            if wasRunning { reporting?.scan() }
+            pendingInstall = nil
+            installingUpdate = true
+            install()
+        } else if wasRunning {
+            if enabled(.closeOnGameExit) {
+                let quit: @MainActor @Sendable () -> Void = { [weak self] in
+                    guard let self, self.enabled(.closeOnGameExit), !self.launching, !self.installingUpdate,
+                          !self.isGameProcessRunning() else { return }
+                    self.terminateLauncher()
+                }
+                if let reporting { reporting.scan(completion: quit) }
+                else { DispatchQueue.main.async(execute: quit) }
+            } else {
+                reporting?.scan()
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(3))
+                    self?.reporting?.scan(allowPrompt: true)
+                }
+            }
+        }
+    }
+
+    private func startGameTimer() {
+        guard gameTimer == nil else { return }
+        gameTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.refreshGameState()
+                self?.reporting?.pollManualRequest()
+            }
+        }
+    }
+}
+
+#if ZKMACOS_PACKAGED
+extension GraphicalLauncher: SPUUpdaterDelegate {
+    private func requestRecoveryUpdateCheck() {
+        guard usesRecoverySchedule, updatesAvailable, !installingUpdate else { return }
+        let updater = updaterController.updater
+        recoveryUpdatePending = updater.sessionInProgress
+        guard !recoveryUpdatePending else { return }
+        recoveryUpdateFound = false
+        updater.checkForUpdateInformation()
+    }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        // The recovery timer owns background checks until the live versions match.
+        if usesRecoverySchedule && updateCheck == .updatesInBackground {
+            throw NSError(domain: "org.zerok.macos.compatibility", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The compatibility recovery schedule is active."
+            ])
+        }
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        if usesRecoverySchedule { recoveryUpdateFound = true }
+    }
+
+    @objc private func toggleAutomaticChecks() {
+        setAutomaticChecks(!automaticChecks)
+    }
+
+    @objc private func requestAutomaticChecks() {
+        automaticChecks = updaterController.updater.automaticallyChecksForUpdates
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name("org.zerok.macos.automaticChecksChanged"), object: updateRequestID,
+            userInfo: ["enabled": automaticChecks], deliverImmediately: true)
+    }
+
+    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+        guard deferInstallationUntilGameExits(installHandler) else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard self?.pendingInstall != nil else { return }
+            let alert = NSAlert()
+            alert.messageText = "Update ready to install"
+            alert.informativeText = "Quit the game when you have finished playing. The update will then install and the launcher will reopen."
+            alert.addButton(withTitle: "OK")
+            NSApplication.shared.activate()
+            alert.runModal()
+        }
+        return true
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        if error != nil, pendingInstall == nil { installingUpdate = false }
+        if usesRecoverySchedule && updateCheck == .updateInformation && recoveryUpdateFound && error == nil {
+            recoveryUpdatePending = false
+            // Bring up Sparkle’s install prompt only after a probe finds an update.
+            updater.checkForUpdates()
+        } else if recoveryUpdatePending {
+            requestRecoveryUpdateCheck()
+        }
+    }
+}
+#endif

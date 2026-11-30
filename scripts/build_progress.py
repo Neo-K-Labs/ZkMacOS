@@ -170,13 +170,18 @@ def main():
     parser.add_argument('--iterm', action='store_true', help='Run in a new, visible iTerm window.')
     parser.add_argument('--plain', action='store_true', help='Print ordinary output without animations.')
     parser.add_argument('--verbose', action='store_true', help='Show all compiler output alongside progress.')
+    parser.add_argument('--dev', action='store_true', help='Build the engine and lobby used by the Xcode launcher.')
     args = parser.parse_args()
     if args.iterm:
         open_iterm([ROOT / 'scripts/build-app.sh', *[arg for arg in sys.argv[1:] if arg != '--iterm']])
         return
+    env = {'ZKMACOS_BUILD_RAW': '1'}
+    if args.dev:
+        env['ZKMACOS_DIST_DIR'] = str(ROOT / 'build/launcher-dev')
+    destination = Path(env.get('ZKMACOS_DIST_DIR', os.environ.get('ZKMACOS_DIST_DIR', ROOT / 'dist')))
     with BuildProgress('Build Zero-K for macOS', 'build', 9, plain=args.plain, verbose=args.verbose) as display:
-        display.run(['bash', ROOT / 'scripts/build-app.sh'], env={'ZKMACOS_BUILD_RAW': '1'}, build_steps=True)
-        display.console.print('App: ' + str(ROOT / 'dist/Zero-K.app'), markup=False)
+        display.run(['bash', ROOT / 'scripts/build-app.sh'], env=env, build_steps=True)
+        display.console.print('App: ' + str(destination / 'Zero-K.app'), markup=False)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
+import os
 
 // Read Apple's reports after a crash, rather than installing another crash handler
 // in the engine. Only a small, locally classified event ever leaves this machine.
-final class CrashReporting {
+nonisolated final class CrashReporting: @unchecked Sendable {
     #if ZKMACOS_RELEASE_REPORTING
     static let releaseBuild = true
     #else
@@ -17,30 +18,41 @@ final class CrashReporting {
     let disabled: Bool
     let queue = DispatchQueue(label: "org.zerok.macos.reports", qos: .utility)
     private let session: URLSession
+    private let stopped = OSAllocatedUnfairLock(initialState: false)
     private let prompts = DispatchGroup()
     private var logOffsets: [String: UInt64] = [:]
+    private var logsSince: Date?
     private var previousLogs: [String: Data] = [:]
     private var previousLogDates: [String: Date] = [:]
     private let launchedAt = Date()
-    private var manualReportOpen = false
+    @MainActor private var manualReportOpen = false
     private static let logs = ["infolog.txt", "log/launcher.log", "log/engine-launch.log"]
 
     init(data: URL, bundle: URL = Bundle.main.bundleURL, defaults: UserDefaults = .standard,
-         configuration: URLSessionConfiguration = .ephemeral) {
+         configuration: URLSessionConfiguration = .ephemeral, discardEarlierReports: Bool = false) {
         self.data = data
         self.bundle = bundle
         self.defaults = defaults
-        disabled = !Self.releaseBuild || Self.configuration(data: data, key: "MacDisableAllTelemetry")
+        let optedOut = Self.configuration(data: data, key: "MacDisableAllTelemetry")
+        disabled = !Self.releaseBuild || optedOut
         configuration.timeoutIntervalForRequest = 8
         configuration.timeoutIntervalForResource = 10
         configuration.httpShouldSetCookies = false
         session = URLSession(configuration: configuration)
-        if disabled || !defaults.bool(forKey: "MacOSLastBuildWasRelease") || defaults.object(forKey: "MacOSReportsSince") == nil {
+        if discardEarlierReports || disabled || !defaults.bool(forKey: "MacOSLastBuildWasRelease") ||
+            defaults.object(forKey: "MacOSReportsSince") == nil {
             defaults.set(Date(), forKey: "MacOSReportsSince")
         }
         defaults.set(Self.releaseBuild, forKey: "MacOSLastBuildWasRelease")
         baselineLogs()
-        try? FileManager.default.removeItem(at: data.appendingPathComponent("macos-report-screenshot"))
+        for name in ["macos-report-screenshot", "macos-report-configuration"] {
+            try? FileManager.default.removeItem(at: data.appendingPathComponent(name))
+        }
+        if optedOut {
+            for name in ["macos-report-game.json", "macos-report-lobby.json", "macos-report-game.json.tmp", "macos-report-lobby.json.tmp"] {
+                try? FileManager.default.removeItem(at: data.appendingPathComponent(name))
+            }
+        }
         if !disabled {
             for name in Self.logs {
                 let file = data.appendingPathComponent(name)
@@ -60,20 +72,57 @@ final class CrashReporting {
     }
 
     func automatic(_ key: String) -> Bool {
-        !disabled && Self.configuration(data: data, key: key)
+        uploadsAllowed && Self.configuration(data: data, key: key)
+    }
+
+    private var uploadsAllowed: Bool {
+        !disabled && !stopped.withLock({ $0 }) && !Self.configuration(data: data, key: "MacDisableAllTelemetry")
     }
 
     private static func configuration(data: URL, key: String) -> Bool {
-        let text = (try? String(contentsOf: data.appendingPathComponent("springsettings.cfg"), encoding: .utf8)) ?? ""
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            if parts.count == 2 && parts[0] == key { return parts[1] == "1" }
+        guard let values = try? GameFiles.configValues(at: data.appendingPathComponent("springsettings.cfg")) else {
+            return key == "MacDisableAllTelemetry"
         }
+        if let value = values[key] { return value == "1" }
         return key == "MacAutomaticCrashReporting"
     }
 
+    func stop() {
+        stopped.withLock {
+            $0 = true
+            session.invalidateAndCancel()
+        }
+    }
+
+    func gameWillLaunch() {
+        let starting = Date()
+        queue.async { [self] in
+            logsSince = starting
+            logOffsets.removeAll()
+        }
+    }
+
+    enum LauncherError: String {
+        case startGame = "Launcher couldn't start Zero-K"
+        case stopGame = "Launcher couldn't stop Zero-K"
+        case saveSettings = "Launcher couldn't save game preferences"
+    }
+
+    func recordLauncherError(_ error: LauncherError) {
+        queue.async { [self] in
+            guard automatic("MacAutomaticErrorReporting") else { return }
+            send(["message": error.rawValue, "level": "error",
+                  "tags": ["attribution": "explicit-macos-error", "source": "launcher"]],
+                 key: "launcher-error:" + error.rawValue + ":" + Self.buildNumber, selection: [])
+        }
+    }
+
+    private static var buildNumber: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "development"
+    }
+
     private func prompt(_ event: [String: Any], key: String) {
-        guard !disabled else { return }
+        guard uploadsAllowed else { return }
         prompts.enter()
         DispatchQueue.main.async { [self] in
             compose(event: event, key: key, crash: true) { [self] in prompts.leave() }
@@ -89,7 +138,8 @@ final class CrashReporting {
         "[MacEGLBridge] eglInitialize failed",
         "[MacEGLBridge] eglChooseConfig failed",
         "[MacEGLBridge] eglMakeCurrent failed",
-        "[MacEGLBridge] could not enable required VSync"
+        "[MacEGLBridge] could not enable required VSync",
+        "[MacEGLBridge] could not set VSync"
     ]
 
     static func logErrors(_ text: String) -> [String] {
@@ -164,7 +214,8 @@ final class CrashReporting {
                 "exception": ["values": [["type": "MacOSPortCrash", "value": "Crash in " + name,
                     "mechanism": ["type": "macos_crash_report", "handled": false],
                     "stacktrace": ["frames": Array(stack.reversed())]]]],
-                "debug_meta": ["images": debug], "tags": ["attribution": "macos-component-frame", "component": name],
+                "debug_meta": ["images": debug], "tags": ["attribution": "macos-component-frame", "component": name,
+                    "source": path == contents + "MacOS/Zero-K" ? "launcher" : "game"],
                 "release": "zkmacos@" + ((report["bundleInfo"] as? [String: Any])?["CFBundleShortVersionString"] as? String ?? "unknown")]
         if let captured = report["captureTime"] as? String {
             let formatter = DateFormatter()
@@ -175,8 +226,8 @@ final class CrashReporting {
         return result
     }
 
-    func scan(allowPrompt: Bool = false, completion: (() -> Void)? = nil) {
-        guard !disabled else {
+    func scan(allowPrompt: Bool = false, completion: (@MainActor @Sendable () -> Void)? = nil) {
+        guard uploadsAllowed else {
             if let completion { DispatchQueue.main.async(execute: completion) }
             return
         }
@@ -195,7 +246,8 @@ final class CrashReporting {
                 let key = file.lastPathComponent
                 guard !(defaults.stringArray(forKey: "MacOSDeclinedIncidents") ?? []).contains(key) else { continue }
                 if automatic("MacAutomaticCrashReporting") {
-                    send(event, key: key)
+                    let launcherCrash = (event["tags"] as? [String: String])?["source"] == "launcher"
+                    send(event, key: key, selection: launcherCrash ? [] : nil)
                 } else if allowPrompt {
                     var asked = defaults.stringArray(forKey: "MacOSAskedIncidents") ?? []
                     let sent = defaults.stringArray(forKey: "MacOSReportedIncidents") ?? []
@@ -211,25 +263,26 @@ final class CrashReporting {
             for name in Self.logs {
                 let file = data.appendingPathComponent(name)
                 guard let date = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      date >= since, let handle = try? FileHandle(forReadingFrom: file) else { continue }
+                      date >= max(since, logsSince ?? since), let handle = try? FileHandle(forReadingFrom: file) else { continue }
                 defer { try? handle.close() }
                 guard let length = try? handle.seekToEnd() else { continue }
                 let previous = logOffsets[name] ?? length
-                let start = previous > length ? 0 : previous
+                let start = logOffsets[name] == nil || previous > length ? 0 : previous
                 try? handle.seek(toOffset: max(start, length > 1_000_000 ? length - 1_000_000 : 0))
                 logOffsets[name] = length
                 let text = (try? handle.readToEnd()).flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 if let version = Self.gameVersion(text) { defaults.set(version, forKey: "MacOSReportGameVersion") }
                 guard automatic("MacAutomaticErrorReporting") else { continue }
                 for error in Self.logErrors(text) {
-                    var fields: [String: Any] = ["message": error, "level": "error", "tags": ["attribution": "explicit-macos-error"]]
-                    if let line = text.split(separator: "\n").first(where: { $0.contains(error) }),
+                    let selection = attachmentDefaults()
+                    var fields: [String: Any] = ["message": error, "level": "error",
+                                                "tags": ["attribution": "explicit-macos-error", "source": "game"]]
+                    if selection.contains("Replay"), let line = text.split(separator: "\n").first(where: { $0.contains(error) }),
                        let range = line.range(of: #"\[f=\s*\d+\]"#, options: .regularExpression),
                        let frame = Double(line[range].filter(\.isNumber)) {
                         fields["contexts"] = ["failure": ["frame": frame, "game_seconds": frame / 30]]
                     }
-                    send(fields,
-                         key: "error:" + error + ":" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "development"))
+                    send(fields, key: "error:" + error + ":" + Self.buildNumber, selection: selection)
                 }
             }
             if let completion {
@@ -240,7 +293,7 @@ final class CrashReporting {
 
     @discardableResult
     func send(_ fields: [String: Any], key: String, selection: Set<String>? = nil, prepared: ReportFiles? = nil) -> String? {
-        guard !disabled else { return nil }
+        guard uploadsAllowed else { return nil }
         // Called on the serial queue; one event in flight to keep deduplication simple.
         var sent = defaults.stringArray(forKey: "MacOSReportedIncidents") ?? []
         let day = Int(Date().timeIntervalSince1970 / 86400)
@@ -258,12 +311,15 @@ final class CrashReporting {
                          "device": ["arch": "arm64"]]]
         event.merge(fields) { _, new in new }
         let incident = Date(timeIntervalSince1970: event["timestamp"] as? Double ?? Date().timeIntervalSince1970)
-        if prepared == nil && (selection ?? attachmentDefaults()).contains("Screenshot") && fields["level"] as? String != "fatal" {
+        let attachments = selection ?? attachmentDefaults()
+        let capture = prepared == nil && attachments.contains("Screenshot") && fields["level"] as? String != "fatal"
+        let screenshotAfter = capture ? Date() : nil
+        if capture {
             try? Data().write(to: data.appendingPathComponent("macos-report-screenshot"), options: .atomic)
             Thread.sleep(forTimeInterval: 2)
             try? FileManager.default.removeItem(at: data.appendingPathComponent("macos-report-screenshot"))
         }
-        let files = prepared ?? reportFiles(selection ?? attachmentDefaults(), incident: incident)
+        let files = prepared ?? reportFiles(attachments, incident: incident, screenshotAfter: screenshotAfter)
         var contexts = event["contexts"] as? [String: Any] ?? [:]
         if let game = files.match { contexts["match"] = game.filter { $0.key != "replay" } }
         contexts["attachments"] = ["included": files.bytes.keys.sorted().joined(separator: ", "), "notes": files.notes.joined(separator: "; ")]
@@ -295,14 +351,21 @@ final class CrashReporting {
         request.httpMethod = "POST"
         request.setValue("application/x-sentry-envelope", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
+        guard uploadsAllowed else { return nil }
         let done = DispatchSemaphore(value: 0)
-        var success = false
-        session.dataTask(with: request) { _, response, _ in
-            success = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
-            done.signal()
-        }.resume()
+        let success = OSAllocatedUnfairLock(initialState: false)
+        let started = stopped.withLock { [request] stopped in
+            guard !stopped else { return false }
+            session.dataTask(with: request) { _, response, _ in
+                let accepted = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
+                success.withLock { $0 = accepted }
+                done.signal()
+            }.resume()
+            return true
+        }
+        guard started else { return nil }
         done.wait()
-        if success {
+        if success.withLock({ $0 }) {
             sent.append(key)
             defaults.set(Array(sent.suffix(1000)), forKey: "MacOSReportedIncidents")
             return id
@@ -311,21 +374,21 @@ final class CrashReporting {
     }
 }
 
-struct ReportFiles {
+nonisolated struct ReportFiles {
     var bytes: [String: Data] = [:]
     var notes: [String] = []
     var match: [String: Any]?
 }
 
 extension CrashReporting {
-    static let attachmentOptions = [("Replay", "Replay and game timestamp"), ("Logs", "Full logs"),
+    nonisolated static let attachmentOptions = [("Replay", "Replay and game timestamp"), ("Logs", "Full logs"),
                                     ("Screenshot", "Engine screenshot"), ("Configuration", "Configuration data")]
 
-    func attachmentDefaults() -> Set<String> {
+    nonisolated func attachmentDefaults() -> Set<String> {
         Set(Self.attachmentOptions.map(\.0).filter { Self.configuration(data: data, key: "MacReport" + $0) })
     }
 
-    private func boundedFile(_ file: URL) -> Data? {
+    nonisolated private func boundedFile(_ file: URL) -> Data? {
         let path = file.resolvingSymlinksInPath().path
         guard path.hasPrefix(data.resolvingSymlinksInPath().path + "/"),
               let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
@@ -333,7 +396,7 @@ extension CrashReporting {
         return try? Data(contentsOf: file)
     }
 
-    func gameContext(incident: Date) -> [String: Any]? {
+    nonisolated func gameContext(incident: Date) -> [String: Any]? {
         guard let bytes = boundedFile(data.appendingPathComponent("macos-report-game.json")),
               let context = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
               let observed = context["observed_at"] as? Double,
@@ -350,7 +413,7 @@ extension CrashReporting {
         return result
     }
 
-    static func sanitizedConfiguration(_ value: Any) -> Any {
+    nonisolated static func sanitizedConfiguration(_ value: Any) -> Any {
         if let dictionary = value as? [String: Any] {
             var result: [String: Any] = [:]
             for (key, item) in dictionary {
@@ -367,9 +430,10 @@ extension CrashReporting {
         return value
     }
 
-    func reportFiles(_ selection: Set<String>, incident: Date, context: [String: Any]? = nil, screenshotAfter: Date? = nil) -> ReportFiles {
+    nonisolated func reportFiles(_ selection: Set<String>, incident: Date, context: [String: Any]? = nil,
+                                 screenshotAfter: Date? = nil, configurationAfter: Date? = nil) -> ReportFiles {
         var files = ReportFiles()
-        let context = context ?? gameContext(incident: incident)
+        let context = selection.contains("Replay") ? (context ?? gameContext(incident: incident)) : nil
         files.match = context
         if selection.contains("Replay") {
             if let replay = context?["replay"] as? String {
@@ -413,7 +477,11 @@ extension CrashReporting {
                 }
                 files.bytes["springsettings-sanitized.json"] = try? JSONSerialization.data(withJSONObject: Self.sanitizedConfiguration(values), options: [.prettyPrinted, .sortedKeys])
             }
-            if let bytes = boundedFile(data.appendingPathComponent("macos-report-lobby.json")), let json = try? JSONSerialization.jsonObject(with: bytes) {
+            let lobby = data.appendingPathComponent("macos-report-lobby.json")
+            let modified = try? lobby.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let isRecent = configurationAfter.map { start in modified.map { $0 >= start } ?? false } ?? true
+            if isRecent,
+               let bytes = boundedFile(lobby), let json = try? JSONSerialization.jsonObject(with: bytes) {
                 files.bytes["lobby-settings-sanitized.json"] = try? JSONSerialization.data(withJSONObject: Self.sanitizedConfiguration(json), options: [.prettyPrinted, .sortedKeys])
             } else { files.notes.append("Lobby preference export unavailable") }
         }
@@ -425,65 +493,86 @@ extension CrashReporting {
         return files
     }
 
-    func pollManualRequest() {
+    @MainActor func pollManualRequest() {
         guard !manualReportOpen else { return }
         let request = data.appendingPathComponent("macos-report-request")
         guard FileManager.default.fileExists(atPath: request.path) else { return }
-        try? FileManager.default.removeItem(at: request)
-        manualReportOpen = true
-        compose(event: ["message": "User-submitted ZkMacOS bug report", "level": "info"], key: UUID().uuidString, crash: false) { self.manualReportOpen = false }
+        guard (try? FileManager.default.removeItem(at: request)) != nil else { return }
+        reportBug()
     }
 
-    private func compose(event: [String: Any], key: String, crash: Bool, completion: @escaping () -> Void = {}) {
+    @MainActor func reportBug() {
+        guard !manualReportOpen else { return }
+        manualReportOpen = true
+        compose(event: ["message": "User-submitted ZkMacOS bug report", "level": "info",
+                        "tags": ["source": "launcher"]],
+                key: UUID().uuidString, crash: false) { self.manualReportOpen = false }
+    }
+
+    @MainActor private func compose(event: [String: Any], key: String, crash: Bool,
+                                    completion: @escaping @MainActor @Sendable () -> Void = {}) {
+        guard !crash || uploadsAllowed else { completion(); return }
         let incident = Date(timeIntervalSince1970: event["timestamp"] as? Double ?? Date().timeIntervalSince1970)
-        let match = gameContext(incident: incident)
+        let canUpload = uploadsAllowed
+        let match = canUpload ? gameContext(incident: incident) : nil
+        let launcherCrash = crash && (event["tags"] as? [String: String])?["source"] == "launcher"
         let alert = NSAlert()
         alert.messageText = crash ? "Send a macOS-port crash report?" : "Report a Bug"
-        alert.informativeText = disabled
-            ? (Self.releaseBuild ? "Telemetry is disabled for this run. No Sentry upload is possible. You can still open a prefilled GitHub issue. Restart after changing Disable All Telemetry to re-enable uploads." : "This is a development build. Sentry uploads and crash-report prompts are disabled. You can still open a GitHub issue with local build details.")
+        alert.informativeText = !canUpload
+            ? (Self.releaseBuild ? "Telemetry is disabled. You can still open a prefilled GitHub issue with build details." : "This is a development build. You can open a GitHub issue with local build details.")
             : "Choose optional attachments for this report. These choices do not change your saved settings. Logs, replays and screenshots may contain names, chat or other private information. Configuration exports remove sensitive keys; review the files before sending. You will review the exact upload next. Sentry receives your connection IP; the report uses an anonymized IP value."
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 116))
         let initial = attachmentDefaults()
         var boxes: [(String, NSButton)] = []
-        for (index, option) in Self.attachmentOptions.enumerated() {
-            let box = NSButton(checkboxWithTitle: option.1, target: nil, action: nil)
-            box.frame = NSRect(x: 0, y: 90 - index * 28, width: 420, height: 24)
-            box.state = initial.contains(option.0) ? .on : .off
-            box.isEnabled = !disabled
-            view.addSubview(box); boxes.append((option.0, box))
+        if canUpload && !launcherCrash {
+            for (index, option) in Self.attachmentOptions.enumerated() {
+                let box = NSButton(checkboxWithTitle: option.1, target: nil, action: nil)
+                box.frame = NSRect(x: 0, y: 90 - index * 28, width: 420, height: 24)
+                box.state = initial.contains(option.0) ? .on : .off
+                view.addSubview(box); boxes.append((option.0, box))
+            }
+            alert.accessoryView = view
         }
-        alert.accessoryView = view
-        if !disabled { alert.addButton(withTitle: crash ? "Review Report" : "Review Upload & Open Issue") }
+        if canUpload { alert.addButton(withTitle: crash ? "Review Report" : "Review Upload & Open Issue") }
         if !crash { alert.addButton(withTitle: "Open GitHub Only") }
         alert.addButton(withTitle: crash ? "Don’t Send" : "Cancel")
         NSApplication.shared.activate(ignoringOtherApps: true)
         let answer = alert.runModal()
-        if !crash && answer == (disabled ? .alertFirstButtonReturn : .alertSecondButtonReturn) {
-            openIssue(incident: incident, id: nil, notes: "No diagnostics uploaded.", match: match); completion(); return
+        if !crash && answer == (canUpload ? .alertSecondButtonReturn : .alertFirstButtonReturn) {
+            openIssue(id: nil, notes: "No diagnostics uploaded."); completion(); return
         }
-        guard !disabled, answer == .alertFirstButtonReturn else {
+        guard uploadsAllowed, answer == .alertFirstButtonReturn else {
             if crash {
                 queue.async { [self] in
                     var declined = defaults.stringArray(forKey: "MacOSDeclinedIncidents") ?? []
                     declined.append(key); defaults.set(Array(declined.suffix(1000)), forKey: "MacOSDeclinedIncidents")
-                    completion()
+                    DispatchQueue.main.async(execute: completion)
                 }
             } else { completion() }
             return
         }
         let selection = Set(boxes.filter { $0.1.state == .on }.map(\.0))
         let screenshotAfter = !crash && selection.contains("Screenshot") ? Date() : nil
-        if !crash && selection.contains("Screenshot") {
+        let configurationAfter = !crash && selection.contains("Configuration") ? Date() : nil
+        if screenshotAfter != nil {
             try? Data().write(to: data.appendingPathComponent("macos-report-screenshot"), options: .atomic)
         }
-        queue.asyncAfter(deadline: .now() + (!crash && selection.contains("Screenshot") ? 2 : 0)) { [self] in
-            try? FileManager.default.removeItem(at: data.appendingPathComponent("macos-report-screenshot"))
-            let files = reportFiles(selection, incident: incident, context: match, screenshotAfter: screenshotAfter)
+        if configurationAfter != nil {
+            try? Data().write(to: data.appendingPathComponent("macos-report-configuration"), options: .atomic)
+        }
+        queue.asyncAfter(deadline: .now() + (screenshotAfter != nil || configurationAfter != nil ? 2 : 0)) { [self] in
+            if screenshotAfter != nil { try? FileManager.default.removeItem(at: data.appendingPathComponent("macos-report-screenshot")) }
+            if configurationAfter != nil { try? FileManager.default.removeItem(at: data.appendingPathComponent("macos-report-configuration")) }
+            let files = reportFiles(selection, incident: incident, context: match, screenshotAfter: screenshotAfter,
+                                    configurationAfter: configurationAfter)
             DispatchQueue.main.async { [self] in
+                guard uploadsAllowed else { completion(); return }
                 let review = NSAlert()
                 review.messageText = "Review report attachments"
                 let listing = files.bytes.keys.sorted().map { "\($0): \(files.bytes[$0]!.count) bytes" }.joined(separator: "\n")
-                review.informativeText = "\(listing.isEmpty ? "No attachments." : listing)\n\n\(files.notes.joined(separator: "\n"))\n\nOnly the files listed above will be uploaded to Sentry with the technical event. GitHub receives environment details and the report ID when you open the issue."
+                let issueDetails = crash ? "" : "\n\nThe GitHub issue draft includes build details and the report ID." +
+                    (files.match != nil ? " It also includes the selected match details." : "")
+                review.informativeText = "\(listing.isEmpty ? "No attachments." : listing)\n\n\(files.notes.joined(separator: "\n"))\n\nThe technical report and listed files will be uploaded to Sentry.\(issueDetails)"
                 review.addButton(withTitle: "Upload")
                 review.addButton(withTitle: "Cancel")
                 // A local review folder is kept until the dialog closes.
@@ -504,7 +593,7 @@ extension CrashReporting {
                             var declined = defaults.stringArray(forKey: "MacOSDeclinedIncidents") ?? []
                             declined.append(key)
                             defaults.set(Array(declined.suffix(1000)), forKey: "MacOSDeclinedIncidents")
-                            completion()
+                            DispatchQueue.main.async(execute: completion)
                         }
                     } else { completion() }
                     return
@@ -512,7 +601,7 @@ extension CrashReporting {
                 queue.async { [self] in
                     let id = send(event, key: key, selection: selection, prepared: files)
                     DispatchQueue.main.async { [self] in
-                        if !crash { openIssue(incident: incident, id: id, notes: id == nil ? "Upload failed or was rate limited; no successful upload was confirmed." : files.bytes.keys.sorted().joined(separator: ", "), match: match) }
+                        if !crash { openIssue(id: id, notes: id == nil ? "Upload failed or was rate limited; no successful upload was confirmed." : files.bytes.keys.sorted().joined(separator: ", "), match: id == nil ? nil : files.match) }
                         if id == nil {
                             let failure = NSAlert(); failure.messageText = "Report upload was not confirmed"
                             failure.informativeText = "Sentry may be unavailable, or the daily limit was reached. You can report the problem on GitHub and attach files there yourself."
@@ -525,13 +614,13 @@ extension CrashReporting {
         }
     }
 
-    func issueURL(incident: Date, id: String?, notes: String, match: [String: Any]? = nil) -> URL {
+    nonisolated func issueURL(id: String?, notes: String, match: [String: Any]? = nil) -> URL {
         var environment = "macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)\nArchitecture: arm64"
         if let bytes = try? Data(contentsOf: bundle.appendingPathComponent("Contents/Resources/port-build.json")),
            let build = try? JSONSerialization.jsonObject(with: bytes) as? [String: String] {
             environment += "\n" + build.keys.sorted().map { "\($0): \(build[$0]!)" }.joined(separator: "\n")
         }
-        if let game = match ?? gameContext(incident: incident) {
+        if let game = match {
             environment += "\n" + ["game", "version", "map", "game_id", "frame", "game_seconds"].compactMap { key in game[key].map { "\(key): \($0)" } }.joined(separator: "\n")
         }
         var url = URLComponents(string: "https://github.com/smallketchup82/ZkMacOS/issues/new")!
@@ -540,7 +629,7 @@ extension CrashReporting {
         return url.url!
     }
 
-    private func openIssue(incident: Date, id: String?, notes: String, match: [String: Any]? = nil) {
-        NSWorkspace.shared.open(issueURL(incident: incident, id: id, notes: notes, match: match))
+    @MainActor private func openIssue(id: String?, notes: String, match: [String: Any]? = nil) {
+        NSWorkspace.shared.open(issueURL(id: id, notes: notes, match: match))
     }
 }

@@ -1,7 +1,7 @@
 {
   "recoil": {
     "url": "https://github.com/smallketchup82/RecoilEngine.git",
-    "revision": "199b752a79f5c9211d88986c98bef1482ea2f1f9",
+    "revision": "a4fcc7feb493ed53fca50f7ab5cb9346edd8faf5",
     "engine_version": "2026.07.04",
     "upstream_base": "de69361239d8c8b1012dba3f5aa3122954ea4da3",
     "branch": "macos/2026.07.04",
@@ -9,11 +9,13 @@
   },
   "chobby": {
     "url": "https://github.com/smallketchup82/Chobby.git",
-    "revision": "9ba0503c7584a1f435974d9e39b6806069b49d8e",
-    "branch": "macos-port"
+    "revision": "7ec06dbac213e6f0d2b1bb443d4d2429481c805a",
+    "branch": "macos-port",
+    "upstream_base": "e0b6e2fe7f765c6c3078442526db8adc6c2336bb",
+    "supported_game_version": "Zero-K v1.14.10.3"
   },
   "infrastructure": {
     "url": "https://github.com/smallketchup82/Zero-K-Infrastructure.git",
-    "revision": "44984892b51185c07702907c6c905addbd875888"
+    "revision": "807d2f671305d16bc77a7889dcee6d1017d27c07"
   }
 }

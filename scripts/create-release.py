@@ -116,9 +116,11 @@ def run_checks(display):
         display.run([sys.executable, ROOT / 'tests' / name])
     display.run(['uv', 'run', '--no-project', '--python', 'python3', '--with', 'cryptography==46.0.3',
                  '--with', 'rich==14.2.0', 'python', 'tests/check-appcast.py'])
-    display.run(['swiftc', '-D', 'UPDATE_CHECK_TESTS', '-framework', 'AppKit', '-F', '.cache/sparkle-2.10.1',
+    display.run(['swiftc', '-D', 'UPDATE_CHECK_TESTS', '-D', 'ZKMACOS_PACKAGED', '-D', 'ZKMACOS_RELEASE',
+                 '-framework', 'AppKit', '-F', '.cache/sparkle-2.10.1',
                  '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker', str(ROOT / '.cache/sparkle-2.10.1'),
-                 ROOT / 'app/CrashReporting.swift',
+                 'app/Launcher/ZkMacOS/GameFiles.swift', 'app/Launcher/ZkMacOS/GraphicalLauncher.swift',
+                 'app/Launcher/ZkMacOS/ZeroKCompatibility.swift', 'app/Launcher/ZkMacOS/CrashReporting.swift',
                  'app/main.swift', 'tests/check-updates.swift', '-o', 'build/check-updates'])
     display.run(['build/check-updates'])
     for suffix, flags in (('release', ['-D', 'ZKMACOS_RELEASE_REPORTING']), ('development', [])):
@@ -126,7 +128,8 @@ def run_checks(display):
         display.run(['swiftc', '-module-cache-path', 'build/swift-cache', '-D', 'CRASH_REPORT_TESTS', *flags,
                      '-framework', 'AppKit', '-F', '.cache/sparkle-2.10.1', '-framework', 'Sparkle',
                      '-Xlinker', '-rpath', '-Xlinker', str(ROOT / '.cache/sparkle-2.10.1'),
-                     'app/main.swift', 'app/CrashReporting.swift', 'tests/check-crash-reporting.swift', '-o', binary])
+                     'app/main.swift', 'app/Launcher/ZkMacOS/GameFiles.swift', 'app/Launcher/ZkMacOS/CrashReporting.swift',
+                     'tests/check-crash-reporting.swift', '-o', binary])
         display.run([binary])
 
 

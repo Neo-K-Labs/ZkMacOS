@@ -34,7 +34,7 @@ or newer**.
 | Optional notchful fullscreen | Covers the camera-housing area and adapts the resource bar to the active notch; ordinary fullscreen/windowed layouts remain available. |
 | Native in-app updates | Sparkle verifies signed updates hosted on GitHub and defers installation until the game exits. |
 | Configurable start announcements | The all-chat ZkMacOS notice is opt-in. A shared “Playing on MacOS” marker at your commander's spawn is enabled by default. |
-| Optional macOS-port reporting | A Telemetry tab with automatic crash/error controls, optional attachments, manual bug reports and a restart-required master switch. Development builds never upload to Sentry. |
+| Optional macOS-port reporting | Shared crash and error preferences for the launcher and game, optional game attachments, and manual bug reports. Development builds never upload to Sentry. |
 
 This keeps Zero-K's own Chobby lobby, multiplayer, spectating, downloads, and AI
 skirmishes. Those are existing Zero-K features; this project makes them usable
@@ -45,6 +45,20 @@ See [known issues](https://github.com/smallketchup82/ZkMacOS/wiki/Known-Issues) 
 The list describes the current source. Older published releases may not include
 every option. Optional rendering features do not guarantee higher FPS or lower
 power use.
+
+Production builds check the live lobby's engine and game versions and the stable
+Rapid game and Chobby releases at startup and when you press Play. The bundled
+versions must be at least as recent as the live requirements. Development builds
+skip these checks by default. Set `COMPAT_CHECK=true` or `COMPAT_CHECK=false` in
+the launch environment to override the default for either build.
+
+Open `Zero-K.app` to reach the graphical launcher, where you can play or change
+game settings. `scripts/build-app.sh` packages the launcher and game together.
+Use `scripts/build-app.sh --dev` to build the game bundle used by the Xcode launcher.
+
+Keep `recoil.engine_version`, `chobby.upstream_base`, and
+`chobby.supported_game_version` in `sources.lock.json` aligned with what the
+port has been built and tested against.
 
 ## Documentation
 
@@ -62,12 +76,13 @@ an optional convenience covered below it in the installation guide.
 
 ## Privacy
 
-The macOS port adds Sentry error and crash logging. **Automatic crash reporting
-is enabled by default in release builds; automatic error reporting is off by
-default.** Telemetry is used **only to fix bugs and crashes**.
+The launcher and macOS game port share the same reporting settings. **Automatic
+crash reporting is enabled by default in release builds. Automatic error
+reporting is off by default.** Telemetry is used **only to fix bugs and crashes**.
 
 You can customize reporting and optional attachments in **Settings → Telemetry**,
-or fully disable it with **Disable All Telemetry** (requires restarting the app).
+or fully disable it with **Completely disable telemetry**. Quit Zero-K before
+changing the master switch.
 Local development builds never upload to Sentry. See the
 [Telemetry guide](https://github.com/smallketchup82/ZkMacOS/wiki/Telemetry) for
 collected data, attachment choices, and privacy details.
