@@ -404,7 +404,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 
         let alert = NSAlert()
         alert.messageText = "ZkMacOS Discord"
-        alert.informativeText = "Join the ZkMacOS Discord server for support, feature requests, downtime alerts, update notifications, etc."
+        alert.informativeText = "Join the Discord server for support, feature requests, downtime alerts, update notifications, and sneak peeks."
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "No thanks").keyEquivalent = "\u{1b}"
         NSApplication.shared.activate()
