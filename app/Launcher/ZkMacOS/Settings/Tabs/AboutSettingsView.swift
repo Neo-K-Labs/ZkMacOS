@@ -24,6 +24,11 @@ struct AboutSettingsView: View {
                 VStack(spacing: 2) {
                     Text("ZkMacOS")
                         .font(.title2.bold())
+                    if launcher.updateChannel == .preRelease {
+                        Text("Pre-release channel")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                    }
                     Text("By smallketchup82")
                         .font(.caption)
                         .foregroundStyle(.secondary)

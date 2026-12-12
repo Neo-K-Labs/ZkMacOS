@@ -52,7 +52,7 @@ struct ContentView: View {
                             .buttonBorderShape(.capsule)
                             .tint(Color(red: 1, green: 0.80, blue: 0.44))
                             .keyboardShortcut(.defaultAction)
-                            .disabled(launcher.launching || launcher.installingUpdate || launcher.compatibility != .ready)
+                            .disabled(launcher.launching || launcher.installingUpdate || !launcher.canPlay)
                         }
 
                         SettingsLink {
@@ -133,6 +133,9 @@ struct ContentView: View {
         case .idle, .checking:
             Text("Checking Zero-K versions…")
                 .foregroundStyle(.secondary)
+        case .bypassed:
+            Label("Version checks skipped. Multiplayer may be incompatible.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
         case .ready:
             EmptyView()
         case .outdated(let components):

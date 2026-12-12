@@ -3,17 +3,23 @@ import Network
 import zlib
 
 nonisolated enum ZeroKCompatibility {
-    static var checksEnabled: Bool {
+    static var environmentOverride: Bool? {
         switch ProcessInfo.processInfo.environment["COMPAT_CHECK"]?.lowercased() {
         case "true": return true
         case "false": return false
-        default:
-            #if ZKMACOS_RELEASE
-            return true
-            #else
-            return false
-            #endif
+        default: return nil
         }
+    }
+
+    static var checksEnabled: Bool { checksEnabled(skippingNextLaunch: false) }
+
+    static func checksEnabled(skippingNextLaunch: Bool) -> Bool {
+        if let environmentOverride { return environmentOverride }
+        #if ZKMACOS_RELEASE
+        return !skippingNextLaunch
+        #else
+        return false
+        #endif
     }
 
     struct Baseline: Decodable {

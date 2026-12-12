@@ -120,6 +120,7 @@ def run_checks(display):
                  '-framework', 'AppKit', '-F', '.cache/sparkle-2.10.1',
                  '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker', str(ROOT / '.cache/sparkle-2.10.1'),
                  'app/Launcher/ZkMacOS/GameFiles.swift', 'app/Launcher/ZkMacOS/GraphicalLauncher.swift',
+                 'app/Launcher/ZkMacOS/DeveloperShortcut.swift', 'app/Launcher/ZkMacOS/UpdateChannel.swift',
                  'app/Launcher/ZkMacOS/ZeroKCompatibility.swift', 'app/Launcher/ZkMacOS/CrashReporting.swift',
                  'app/main.swift', 'tests/check-updates.swift', '-o', 'build/check-updates'])
     display.run(['build/check-updates'])

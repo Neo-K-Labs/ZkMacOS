@@ -58,7 +58,8 @@ struct GeneralSettingsView: View {
                 .disabled(!launcher.updatesAvailable)
                 HStack {
                     Button("Check for Updates…", action: launcher.checkForUpdates)
-                        .disabled(!launcher.canCheckForUpdates)
+                        .disabled(!launcher.canCheckForUpdates || launcher.discoveringUpdate)
+                    if launcher.discoveringUpdate { ProgressView().controlSize(.small) }
 
                     Spacer()
 
@@ -75,8 +76,57 @@ struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if launcher.showsDeveloperSettings {
+                developerSettings
+            }
         }
         .formStyle(.grouped)
+    }
+
+    private var developerSettings: some View {
+        Section("Developer") {
+            Picker("Update channel", selection: Binding(
+                get: { launcher.updateChannel },
+                set: launcher.setUpdateChannel
+            )) {
+                Text("Stable").tag(UpdateChannel.stable)
+                Text("Pre-release").tag(UpdateChannel.preRelease)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!launcher.canChangeChannel)
+            Group {
+                if !launcher.canChangeChannel {
+                    Text("Wait for the current update to finish before changing channels.")
+                } else if !launcher.updatesAvailable {
+                    Text("In-app updates are available in signed releases.")
+                } else {
+                    Text("Pre-release includes experimental builds. Switching back to Stable won’t downgrade this app.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            Toggle("Skip version checks for the next game launch", isOn: Binding(
+                get: { launcher.skipNextLaunch },
+                set: launcher.setSkipNextLaunch
+            ))
+            .disabled(!launcher.canChangeBypass)
+            Group {
+                if let forced = ZeroKCompatibility.environmentOverride {
+                    Text(forced ? "COMPAT_CHECK=true forces version checks." : "COMPAT_CHECK=false disables version checks.")
+                } else if !ZeroKCompatibility.checksEnabled {
+                    Text("This development build skips version checks by default.")
+                } else {
+                    Text("Clears when the game starts or the launcher quits.")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if !launcher.checksEnabled {
+                Label("Multiplayer may be incompatible.", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        }
     }
 }
 

@@ -9,6 +9,7 @@ struct LauncherSettingsView: View {
     @EnvironmentObject private var launcher: GraphicalLauncher
     @Binding var selectedTab: SettingsTab
     @State private var showsAboutDance = false
+    @State private var feedback: String?
 
     var body: some View {
         if let message = launcher.startupUpdateMessage {
@@ -43,17 +44,41 @@ struct LauncherSettingsView: View {
         }
         .background {
             if selectedTab == .about {
-                KonamiCodeInput(onMatch: { showsAboutDance = true }, onClose: { showsAboutDance = false })
+                AboutInput(onMatch: { showsAboutDance = true }, onClose: {
+                    showsAboutDance = false
+                    feedback = nil
+                }, toggleDeveloper: {
+                    launcher.toggleDeveloperSettings()
+                    feedback = launcher.showsDeveloperSettings ? "Developer settings enabled in General" : "Developer settings hidden"
+                })
             }
         }
-        .onChange(of: selectedTab) { showsAboutDance = false }
+        .overlay(alignment: .bottom) {
+            if let feedback {
+                Text(feedback)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding()
+                    .allowsHitTesting(false)
+                    .task(id: feedback) {
+                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        self.feedback = nil
+                    }
+            }
+        }
+        .onChange(of: selectedTab) {
+            showsAboutDance = false
+            feedback = nil
+        }
         .frame(width: 520, height: 520)
     }
 }
 
-private struct KonamiCodeInput: NSViewRepresentable {
+private struct AboutInput: NSViewRepresentable {
     let onMatch: () -> Void
     let onClose: () -> Void
+    let toggleDeveloper: () -> Void
 
     func makeNSView(context: Context) -> InputView {
         InputView()
@@ -62,6 +87,7 @@ private struct KonamiCodeInput: NSViewRepresentable {
     func updateNSView(_ view: InputView, context: Context) {
         view.onMatch = onMatch
         view.onClose = onClose
+        view.toggleDeveloper = toggleDeveloper
     }
 
     static func dismantleNSView(_ view: InputView, coordinator: ()) {
@@ -78,6 +104,8 @@ private struct KonamiCodeInput: NSViewRepresentable {
 
         var onMatch: (() -> Void)?
         var onClose: (() -> Void)?
+        var toggleDeveloper: (() -> Void)?
+        private var shortcut = DeveloperShortcut()
         private var monitor: Any?
         private var recentKeys: [Character] = []
 
@@ -87,9 +115,10 @@ private struct KonamiCodeInput: NSViewRepresentable {
             guard let window else { return }
             NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose),
                                                    name: NSWindow.willCloseNotification, object: window)
+            NotificationCenter.default.addObserver(self, selector: #selector(resetInput),
+                                                   name: NSWindow.didResignKeyNotification, object: window)
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                self?.recordKey(event)
-                return event
+                self?.consumeKey(event) == true ? nil : event
             }
         }
 
@@ -99,16 +128,41 @@ private struct KonamiCodeInput: NSViewRepresentable {
                 self.monitor = nil
             }
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+            resetInput()
+        }
+
+        @objc private func resetInput() {
+            shortcut = DeveloperShortcut()
             recentKeys.removeAll()
         }
 
         @objc private func windowWillClose() {
-            recentKeys.removeAll()
+            resetInput()
             onClose?()
         }
 
+        private func consumeKey(_ event: NSEvent) -> Bool {
+            guard let window, event.window === window, window.isKeyWindow else { return false }
+            let editing = (window.firstResponder as? NSText)?.isEditable == true
+                || (window.firstResponder as? NSControl)?.currentEditor() != nil
+            let modified = !event.modifierFlags.intersection([.command, .control, .option, .shift, .function, .capsLock]).isEmpty
+            switch shortcut.route(event.charactersIgnoringModifiers ?? "", at: event.timestamp,
+                                  repeated: event.isARepeat, modified: modified, editing: editing) {
+            case .consume:
+                recentKeys.removeAll()
+                return true
+            case .toggle:
+                recentKeys.removeAll()
+                toggleDeveloper?()
+                return true
+            case .passThrough:
+                if !editing && !event.isARepeat { recordKey(event) }
+                return false
+            }
+        }
+
         private func recordKey(_ event: NSEvent) {
-            guard let window, event.window === window, window.isKeyWindow, !event.isARepeat else { return }
             guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
                   let characters = event.charactersIgnoringModifiers?.lowercased(),
                   characters.count == 1, let key = characters.first else {

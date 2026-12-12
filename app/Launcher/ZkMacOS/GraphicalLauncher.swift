@@ -12,7 +12,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     static let discordPromptSeenKey = "hasSeenDiscordSupportPrompt"
 
     enum Compatibility: Equatable {
-        case idle, checking, ready
+        case idle, checking, ready, bypassed
         case outdated([String])
         case unavailable(String)
     }
@@ -31,11 +31,15 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         }
     }
 
+    @Published private(set) var showsDeveloperSettings: Bool
+    @Published private(set) var updateChannel: UpdateChannel
+    @Published private(set) var skipNextLaunch = false
     @Published private(set) var compatibility: Compatibility = .idle
     @Published private(set) var gameRunning = false
     @Published private(set) var launching = false
     @Published private(set) var installingUpdate = false
     @Published private(set) var updatesAvailable = false
+    @Published private(set) var discoveringUpdate = false
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticChecks = false
     #if ZKMACOS_PACKAGED
@@ -58,6 +62,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     private var process: Process?
     private var startedSteam: NSRunningApplication?
     private var handledStartup = false
+    private var compatibilityGeneration = 0
     private var lastCompatibleCheck: ContinuousClock.Instant?
     private var acknowledgedStartupNotices = false
     private var showedAnnouncementOverrideWarning = false
@@ -85,9 +90,54 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
          terminateLauncher: @escaping @MainActor () -> Void = { NSApplication.shared.terminate(nil) }) {
         self.fetchRequirements = fetchRequirements
         self.preferences = preferences
+        showsDeveloperSettings = preferences.bool(forKey: "showsDeveloperSettings")
+        updateChannel = preferences.string(forKey: "updateChannel").flatMap(UpdateChannel.init) ?? .stable
         self.isOnBattery = isOnBattery
         self.terminateLauncher = terminateLauncher
         super.init()
+    }
+
+    func toggleDeveloperSettings() {
+        showsDeveloperSettings.toggle()
+        preferences.set(showsDeveloperSettings, forKey: "showsDeveloperSettings")
+    }
+
+    var canChangeChannel: Bool {
+        #if ZKMACOS_PACKAGED
+        if updatesAvailable && (updateSessionActive || updater.sessionInProgress) { return false }
+        #endif
+        return !installingUpdate && pendingInstall == nil
+    }
+
+    func setUpdateChannel(_ channel: UpdateChannel) {
+        guard channel != updateChannel, canChangeChannel else { return }
+        updateChannel = channel
+        preferences.set(channel.rawValue, forKey: "updateChannel")
+        #if ZKMACOS_PACKAGED
+        cancelDiscovery()
+        scheduleDiscovery()
+        #endif
+    }
+
+    var canPlay: Bool { compatibility == .ready || compatibility == .bypassed }
+    var checksEnabled: Bool { ZeroKCompatibility.checksEnabled(skippingNextLaunch: skipNextLaunch) }
+    var canChangeBypass: Bool {
+        ZeroKCompatibility.environmentOverride == nil && ZeroKCompatibility.checksEnabled
+            && !launching && !gameRunning && !installingUpdate
+    }
+
+    func setSkipNextLaunch(_ skip: Bool) {
+        guard canChangeBypass, skipNextLaunch != skip else { return }
+        skipNextLaunch = skip
+        compatibilityGeneration += 1
+        lastCompatibleCheck = nil
+        setRecoverySchedule(active: false)
+        if skip, game != nil {
+            compatibility = .bypassed
+        } else {
+            compatibility = .idle
+            Task { await checkCompatibility() }
+        }
     }
 
     private func enabled(_ preference: Preference) -> Bool {
@@ -106,6 +156,11 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         driver.automaticUpdatesEnabled = { [weak self] in self?.updater.automaticallyChecksForUpdates == true }
         return SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
     }()
+    private let feeds = UpdateFeedSelection()
+    private var scheduledCheck: Date?
+    private var prefetch: Task<Void, Never>?
+    private var sessionObservation: NSKeyValueObservation?
+    @Published private var updateSessionActive = false
     private var updateObservation: NSKeyValueObservation?
     private var automaticChecksObservation: NSKeyValueObservation?
     #endif
@@ -120,6 +175,15 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             )
         }
         #if ZKMACOS_PACKAGED
+        if startupUpdateMessage != nil && updateChannel == .preRelease && updater.automaticallyChecksForUpdates {
+            // Sparkle starts its own scheduler on the next run loop after start().
+            feeds.prepare(updateChannel) { [weak self] in
+                guard let self else { return }
+                self.refreshGameState()
+                if !self.startUpdater() { self.finishStartingLauncher() }
+            }
+            return
+        }
         if startUpdater() { return }
         #endif
         finishStartingLauncher()
@@ -154,6 +218,10 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         notifications.addObserver(self, selector: #selector(requestAutomaticChecks),
                                   name: Notification.Name("org.zerok.macos.requestAutomaticChecks"), object: updateRequestID)
         updatesAvailable = true
+        sessionObservation = updater.observe(\.sessionInProgress, options: [.initial, .new]) { [weak self] updater, _ in
+            let active = updater.sessionInProgress
+            DispatchQueue.main.async { self?.updateSessionActive = active }
+        }
         updateObservation = updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
             let canCheck = updater.canCheckForUpdates
             DispatchQueue.main.async { self?.canCheckForUpdates = canCheck }
@@ -270,8 +338,8 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             setRecoverySchedule(active: false)
             return false
         }
-        guard ZeroKCompatibility.checksEnabled else {
-            compatibility = .ready
+        guard checksEnabled else {
+            compatibility = .bypassed
             setRecoverySchedule(active: false)
             return true
         }
@@ -281,15 +349,18 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             return false
         }
 
+        let generation = compatibilityGeneration
         compatibility = .checking
         do {
             let latest = try await fetchRequirements(baseline.chobby.upstreamBase)
+            guard generation == compatibilityGeneration else { return false }
             let mismatches = baseline.mismatches(with: latest)
             compatibility = mismatches.isEmpty ? .ready : .outdated(mismatches)
             if mismatches.isEmpty { lastCompatibleCheck = .now }
             setRecoverySchedule(active: !mismatches.isEmpty)
             return mismatches.isEmpty
         } catch {
+            guard generation == compatibilityGeneration else { return false }
             compatibility = .unavailable("Couldn’t verify the current engine and game versions with the Zero-K lobby. Try again.")
             setRecoverySchedule(active: true)
             return false
@@ -363,6 +434,8 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         do {
             let (child, output) = try game.makeProcess(engineOnly: false, extraEnvironment: launchEnvironment)
             try game.start(child, output: output, engineOnly: false)
+            // Keep the warning visible for the game that actually skipped checks.
+            skipNextLaunch = false
             process = child
             startedSteam = steam
         } catch {
@@ -466,10 +539,14 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 
     func resetSettings(_ groups: Set<GameFiles.SettingsReset>) throws -> Bool {
         refreshGameState()
-        guard !groups.isEmpty, canCleanGameFiles, let game else { return false }
+        guard !groups.isEmpty, canCleanGameFiles, let game,
+              !groups.contains(.launcher) || canChangeChannel else { return false }
         try game.resetSettings(groups)
 
         if groups.contains(.launcher) {
+            if showsDeveloperSettings { toggleDeveloperSettings() }
+            setUpdateChannel(.stable)
+            setSkipNextLaunch(false)
             for preference in Preference.allCases {
                 preferences.set(preference.defaultValue, forKey: preference.rawValue)
             }
@@ -590,7 +667,11 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     @objc func checkForUpdates() {
         #if ZKMACOS_PACKAGED
         guard startupUpdateMessage == nil, updatesAvailable, updater.canCheckForUpdates else { return }
-        updater.checkForUpdates()
+        if updater.sessionInProgress {
+            updater.checkForUpdates() // Bring Sparkle’s existing window to the front.
+        } else {
+            prepareUpdateCheck(manual: true)
+        }
         #endif
     }
 
@@ -625,6 +706,10 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             return
         }
 
+        if compatibility == .bypassed && checksEnabled && !installingUpdate {
+            compatibility = .idle
+            Task { await checkCompatibility() }
+        }
         process = nil
         gameTimer?.invalidate()
         gameTimer = nil
@@ -680,7 +765,56 @@ extension GraphicalLauncher: SPUUpdaterDelegate {
     private func requestRecoveryUpdateCheck() {
         guard usesRecoverySchedule, updatesAvailable, automaticChecks, !updater.sessionInProgress,
               updater.lastUpdateCheckDate.map({ Date().timeIntervalSince($0) >= 5 * 60 }) ?? true else { return }
-        updater.checkForUpdatesInBackground()
+        prepareUpdateCheck(manual: false)
+    }
+
+    private func cancelDiscovery() {
+        prefetch?.cancel()
+        feeds.reset()
+        discoveringUpdate = false
+    }
+
+    private func prepareUpdateCheck(manual: Bool) {
+        guard !discoveringUpdate else { return }
+        prefetch?.cancel()
+        discoveringUpdate = updateChannel == .preRelease
+        feeds.prepare(updateChannel) { [weak self] in
+            guard let self else { return }
+            self.discoveringUpdate = false
+            if manual {
+                if self.updater.canCheckForUpdates { self.updater.checkForUpdates() }
+            } else if self.usesRecoverySchedule && self.automaticChecks && !self.updater.sessionInProgress {
+                self.updater.checkForUpdatesInBackground()
+            }
+        }
+    }
+
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        (updateChannel == .stable ? UpdateChannel.stableFeed : feeds.url).absoluteString
+    }
+
+    func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
+        scheduledCheck = Date().addingTimeInterval(delay)
+        scheduleDiscovery()
+    }
+
+    func updaterWillNotScheduleUpdateCheck(_ updater: SPUUpdater) {
+        scheduledCheck = nil
+        prefetch?.cancel()
+    }
+
+    // Let Sparkle own the timer. An overdue check (e.g. waking from sleep)
+    // safely uses Stable if a fresh comparison isn't available in time.
+    private func scheduleDiscovery() {
+        prefetch?.cancel()
+        guard updateChannel == .preRelease, let scheduledCheck else { return }
+        let delay = max(0, scheduledCheck.timeIntervalSinceNow - 15)
+        prefetch = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, self.automaticChecks, !self.discoveringUpdate,
+                  !self.updater.sessionInProgress else { return }
+            self.feeds.prepare(self.updateChannel) {}
+        }
     }
 
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 struct UpdateChecks {
@@ -17,7 +18,195 @@ struct UpdateChecks {
         func restoreEngine() { engine = "2026.07.04" }
     }
 
+    private static func checkShortcut() {
+        var keys = DeveloperShortcut()
+        func type(_ text: String, at start: TimeInterval = 0) -> [DeveloperShortcut.Action] {
+            text.enumerated().map { keys.route(String($0.element), at: start + Double($0.offset) / 10) }
+        }
+        let ddd: [DeveloperShortcut.Action] = [.consume, .consume, .consume]
+        precondition(type("ddd\r") == ddd + [.toggle])
+        precondition(type("\r") == [.passThrough])
+        precondition(type("ddd\u{3}") == ddd + [.toggle])
+        precondition(type("dd\r") == [.consume, .consume, .passThrough])
+        precondition(type("ddxd\r") == [.consume, .consume, .passThrough, .consume, .passThrough])
+        precondition(type("dddd\r") == ddd + [.passThrough, .passThrough])
+        precondition(type("dd") == [.consume, .consume] && type("d\r", at: 1.2) == [.consume, .passThrough])
+        precondition(type("ddd") == ddd && type("\r", at: 1.3) == [.passThrough])
+        precondition(keys.route("d", at: 0, repeated: true) == .passThrough)
+        precondition(keys.route("d", at: 1) == .consume)
+        for time in [1.2, 1.3, 2.5] { precondition(keys.route("d", at: time, repeated: true) == .consume) }
+        precondition(type("\r", at: 2.6) == [.passThrough])
+        precondition(type("dd") == [.consume, .consume] && keys.route("d", at: 0.2, modified: true) == .passThrough)
+        precondition(type("\r") == [.passThrough])
+        precondition(keys.route("d", at: 0, editing: true) == .passThrough)
+        precondition(type("ddd") == ddd && keys.route("\r", at: 0.3, editing: true) == .passThrough)
+        precondition(type("ddd") == ddd && keys.route("\r", at: 0.3, repeated: true) == .passThrough)
+        precondition(type("\r") == [.passThrough])
+    }
+
+    @MainActor
+    private static func checkChannels() async throws {
+        let signingKey = Curve25519.Signing.PrivateKey()
+        let publicKey = signingKey.publicKey.rawRepresentation
+        let stable = UpdateChannel.stableFeed
+        precondition(stable.absoluteString == "https://github.com/Neo-K-Labs/ZkMacOS/releases/latest/download/appcast.xml")
+        let stableOnly = await UpdateChannel.stable.selectFeed(publicKey: publicKey, installed: 15) { _ in
+            preconditionFailure("Stable must not perform discovery")
+        }
+        precondition(stableOnly == stable)
+        let tag = "202612.12.0"
+        let other = "202612.11.0"
+        let candidate = URL(string: "https://github.com/Neo-K-Labs/ZkMacOS/releases/download/\(tag)/appcast.xml")!
+        let second = URL(string: "https://github.com/Neo-K-Labs/ZkMacOS/releases/download/\(other)/appcast.xml")!
+        func feed(_ build: Int, _ version: String) throws -> Data {
+            let signature = Data(repeating: 0, count: 64).base64EncodedString()
+            let xml = Data("""
+            <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
+            <sparkle:version>\(build)</sparkle:version><sparkle:shortVersionString>\(version)</sparkle:shortVersionString>
+            <enclosure sparkle:edSignature="\(signature)" url="https://github.com/Neo-K-Labs/ZkMacOS/releases/download/\(version)/Zero-K-macOS-arm64.dmg"/>
+            </item></channel></rss>
+            """.utf8)
+            let ed = try signingKey.signature(for: xml).base64EncodedString()
+            return xml + Data("<!-- sparkle-signatures:\nedSignature: \(ed)\nlength: \(xml.count)\n-->".utf8)
+        }
+        func release(_ name: String) -> String {
+            """
+            {"draft":false,"prerelease":true,"tag_name":"\(name)","published_at":"2026-12-12T00:00:00Z",
+             "assets":[{"name":"appcast.xml","state":"uploaded","browser_download_url":"https://example.invalid"},
+             {"name":"Zero-K-macOS-arm64.dmg","state":"uploaded"}]}
+            """
+        }
+        let invalid = [release("../evil"), release(tag + "?x"), release("202613.01.2"), release("202602.31.0"),
+                       release(tag).replacingOccurrences(of: "false", with: "true"),
+                       release(tag).replacingOccurrences(of: "true", with: "false"),
+                       release(tag).replacingOccurrences(of: "appcast.xml", with: "missing"),
+                       release(tag).replacingOccurrences(of: "uploaded", with: "new")]
+        let list = Data(("[" + ([release(other), release(tag)] + invalid).joined(separator: ",") + "]").utf8)
+        let good = try feed(16, tag)
+        let baseline = try feed(15, "202611.30.4")
+        func expect(_ expected: URL, _ latest: Data?, _ pre: Data?, extra: Data? = nil,
+                    installed: Int = 14, metadata: Data? = nil) async {
+            let result = await UpdateChannel.preRelease.selectFeed(publicKey: publicKey, installed: installed) { url in
+                if url == UpdateChannel.releaseList { return metadata ?? list }
+                if metadata != nil { preconditionFailure("Unexpected discovery request") }
+                precondition([stable, candidate, second].contains(url))
+                guard let body = url == stable ? latest : (url == candidate ? pre : extra) else {
+                    throw URLError(.timedOut)
+                }
+                return body
+            }
+            precondition(result == expected)
+        }
+        await expect(candidate, baseline, good, installed: 15)
+        await expect(second, baseline, good, extra: try feed(17, other))
+        await expect(stable, try feed(17, "202612.13.0"), good)
+        await expect(stable, good, good)
+        await expect(stable, baseline, good, installed: 16)
+        await expect(stable, baseline, nil)
+        await expect(stable, nil, good)
+        await expect(stable, baseline, try feed(17, other))
+        await expect(stable, baseline, good + Data("tamper".utf8))
+        await expect(stable, baseline, Data("<rss/>".utf8))
+        var corrupt = good
+        corrupt[12] ^= 1
+        await expect(stable, baseline, corrupt)
+        await expect(stable, corrupt, good)
+        await expect(stable, baseline, good, metadata: Data("invalid".utf8))
+        await expect(stable, baseline, good, metadata: Data(("[" + invalid.joined(separator: ",") + "]").utf8))
+        let failed = await UpdateChannel.preRelease.selectFeed(publicKey: publicKey, installed: 1) { _ in
+            throw URLError(.notConnectedToInternet)
+        }
+        precondition(failed == stable)
+
+        let selection = UpdateFeedSelection()
+        var completions = 0
+        selection.prepare(.preRelease, discover: {
+            try? await Task.sleep(for: .seconds(1))
+            return candidate
+        }) { preconditionFailure("Stale discovery completed") }
+        await Task.yield()
+        selection.prepare(.stable, discover: { preconditionFailure() }) { completions += 1 }
+        precondition(selection.url == stable && completions == 1)
+        await withCheckedContinuation { continuation in
+            selection.prepare(.preRelease, discover: { second }) { continuation.resume() }
+        }
+        precondition(selection.url == second)
+        selection.reset()
+        precondition(selection.url == stable)
+    }
+
+    @MainActor
+    private static func checkDeveloperSettings() async throws {
+        let suite = "org.zerok.developer-test." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(false, forKey: GraphicalLauncher.Preference.steamLogin.rawValue)
+        preferences.set(true, forKey: GraphicalLauncher.discordPromptSeenKey)
+        let feed = VersionFeed()
+        func launcher() -> GraphicalLauncher {
+            GraphicalLauncher(fetchRequirements: { _ in await feed.requirements() },
+                              preferences: preferences, isOnBattery: { false })
+        }
+        let model = launcher()
+        precondition(!model.showsDeveloperSettings && model.updateChannel == .stable)
+        model.toggleDeveloperSettings()
+        model.setUpdateChannel(.preRelease)
+        precondition(launcher().showsDeveloperSettings && launcher().updateChannel == .preRelease)
+        setenv("COMPAT_CHECK", "TrUe", 1)
+        model.setSkipNextLaunch(true)
+        precondition(!model.skipNextLaunch && !model.canChangeBypass && model.checksEnabled)
+        precondition(ZeroKCompatibility.checksEnabled(skippingNextLaunch: true))
+        setenv("COMPAT_CHECK", "FaLsE", 1)
+        precondition(!model.canChangeBypass && !model.checksEnabled)
+        setenv("COMPAT_CHECK", "invalid", 1)
+        precondition(ZeroKCompatibility.environmentOverride == nil)
+        #if ZKMACOS_RELEASE
+        precondition(model.canChangeBypass && model.checksEnabled)
+        let initial = await model.checkCompatibility()
+        precondition(initial && model.canPlay)
+        await feed.updateEngine()
+        model.setSkipNextLaunch(true)
+        model.toggleDeveloperSettings()
+        precondition(!model.showsDeveloperSettings && model.updateChannel == .preRelease && model.skipNextLaunch)
+        precondition(!launcher().skipNextLaunch && !launcher().showsDeveloperSettings)
+        precondition(model.compatibility == .bypassed && model.canPlay && !model.checksEnabled)
+        model.setSkipNextLaunch(false)
+        for _ in 0..<50 where model.compatibility != .outdated(["engine"]) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        precondition(!model.canPlay && model.usesRecoverySchedule)
+        model.setSkipNextLaunch(true)
+        precondition(model.canPlay && !model.usesRecoverySchedule)
+        let before = await feed.checks
+        let started = try await model.play()
+        let after = await feed.checks
+        precondition(started && before == after && !model.skipNextLaunch && model.checksEnabled)
+        for _ in 0..<60 where model.gameRunning || model.compatibility != .outdated(["engine"]) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        precondition(!model.gameRunning && !model.canPlay && model.compatibility == .outdated(["engine"]))
+        let blocked = try await model.play()
+        precondition(!blocked)
+
+        let delayed = GraphicalLauncher(fetchRequirements: { _ in
+            try await Task.sleep(for: .milliseconds(100))
+            throw URLError(.timedOut)
+        }, preferences: preferences)
+        let pending = Task { await delayed.checkCompatibility() }
+        while delayed.compatibility == .idle { await Task.yield() }
+        delayed.setSkipNextLaunch(true)
+        _ = await pending.value
+        precondition(delayed.compatibility == .bypassed && !delayed.usesRecoverySchedule)
+        #else
+        precondition(!model.checksEnabled && !model.canChangeBypass)
+        #endif
+        model.setUpdateChannel(.stable)
+        precondition(launcher().updateChannel == .stable)
+        unsetenv("COMPAT_CHECK")
+    }
+
     static func run() {
+        checkShortcut()
         let bundle = URL(fileURLWithPath: "/Applications/Zero-K.app")
         for command in ["/Applications/Zero-K.app/Contents/MacOS/spring",
                         "/Applications/Zero-K.app/Contents/Resources/client/Zero-K-Helper"] {
@@ -35,7 +224,9 @@ struct UpdateChecks {
 
         Task { @MainActor in
             do {
+                try await checkChannels()
                 try await checkLauncher()
+                print("About shortcut, Developer settings, one-launch gate and signed channel selection passed")
                 print("Startup and battery notices, version gate, launch and exit preferences, Steam selection, game settings, maintenance resets, and deferred update checks passed")
                 exit(0)
             } catch {
@@ -138,6 +329,8 @@ struct UpdateChecks {
         #else
         precondition(!ZeroKCompatibility.checksEnabled)
         #endif
+        try await checkDeveloperSettings()
+        try? files.removeItem(at: data.appendingPathComponent("log/launcher.log"))
         setenv("COMPAT_CHECK", "true", 1)
         let feed = VersionFeed()
         let gate = GraphicalLauncher(fetchRequirements: { revision in
@@ -369,7 +562,7 @@ struct UpdateChecks {
             preconditionFailure("Disabled compatibility checks should never fetch requirements")
         }, preferences: preferences, isOnBattery: { false })
         let skipped = await fallback.checkCompatibility()
-        precondition(skipped && fallback.compatibility == .ready && !fallback.usesRecoverySchedule)
+        precondition(skipped && fallback.compatibility == .bypassed && !fallback.usesRecoverySchedule)
         let startedWithoutHelper = try await fallback.play()
         precondition(startedWithoutHelper && fallback.gameRunning)
         for _ in 0..<50 where fallback.gameRunning {
