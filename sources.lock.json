@@ -8,11 +8,11 @@
     "upstream_tag": "2026.11.08"
   },
   "chobby": {
-    "url": "https://github.com/smallketchup82/Chobby.git",
-    "revision": "c0e7821abdfb6f70be2636b9294a40e467a32a87",
+    "url": "https://github.com/Neo-K-Labs/Chobby.git",
+    "revision": "8e06343f2db3dd04cef25df5527068b1b65fc2b8",
     "branch": "macos-port",
-    "upstream_base": "e0b6e2fe7f765c6c3078442526db8adc6c2336bb",
-    "supported_game_version": "Zero-K v1.14.10.3"
+    "upstream_base": "4a75537ec4a2cc256c57d3a30f4adefecd429400",
+    "supported_game_version": "Zero-K v1.14.12.5"
   },
   "infrastructure": {
     "url": "https://github.com/smallketchup82/Zero-K-Infrastructure.git",

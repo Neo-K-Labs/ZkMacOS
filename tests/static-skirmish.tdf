@@ -4,7 +4,7 @@
 	hostip=127.0.0.1;
 	hostport=0;
 	myplayername=Player;
-	gametype=Zero-K v1.14.10.3;
+	gametype=Zero-K v1.14.12.5;
 	mapname=Fairyland 1.31;
 	startpostype=0;
 	numplayers=1;

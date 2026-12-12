@@ -7,15 +7,26 @@ assert(not source:find("GetTelemetryTabControls", 1, true))
 assert(not source:find('Spring.SetConfigInt("MacDisableAllTelemetry"', 1, true))
 
 local files, screenshots = {}, 0
+local now = 0
 local settings = {MacDisableAllTelemetry = 1, MacReportConfiguration = 0}
 Spring = {
+	GetTimer = function() return now end,
+	DiffTimers = function(current, previous) return current - previous end,
 	GetConfigInt = function(key) return settings[key] end,
 	GetGameName = function() return "" end,
 	Utilities = {json = {encode = function(preferences)
 		assert(preferences.game_settings.ShowFPS == 1)
 		return "{}"
 	end}},
-	SendCommands = function(command) assert(command == "screenshot png"); screenshots = screenshots + 1 end,
+	CreateDir = function(path) assert(path == "screenshots") end,
+}
+gl = {
+	GetViewSizes = function() return 1280, 720 end,
+	SaveImage = function(x, y, width, height, path)
+		assert(x == 0 and y == 0 and width == 1280 and height == 720)
+		assert(path == "screenshots/macos-report-lobby.png")
+		screenshots = screenshots + 1
+	end,
 }
 Platform = {osFamily = "MacOS"}
 WG = {Chobby = {Configuration = {game_settings = {ShowFPS = 1}}}}
@@ -30,10 +41,24 @@ os = {
 }
 dofile("external/chobby/LuaMenu/widgets/gui_macos_display.lua")
 files["macos-report-configuration"], files["macos-report-screenshot"] = "", ""
-widget:Update(1)
+now = 1
+widget:Update()
 assert(not files["macos-report-lobby.json"] and screenshots == 0)
 settings.MacDisableAllTelemetry = 0
-widget:Update(1)
+now = 1.5
+widget:Update()
+assert(not files["macos-report-lobby.json"] and screenshots == 0)
+now = 2
+widget:Update()
+assert(screenshots == 0)
+widget:DrawScreen()
+widget:DrawScreen()
 assert(files["macos-report-lobby.json"] == "{}" and screenshots == 1)
 assert(not files["macos-report-configuration"] and not files["macos-report-screenshot"])
+files["macos-report-screenshot"] = ""
+now = 3
+widget:Update()
+settings.MacDisableAllTelemetry = 1
+widget:DrawScreen()
+assert(screenshots == 1)
 print("PASS: Chobby honors the master switch and exports diagnostics for manual reports")
