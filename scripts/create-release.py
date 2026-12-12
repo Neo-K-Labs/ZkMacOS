@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from build_progress import BuildProgress, ROOT, open_iterm
+from build_progress import BuildProgress, ROOT
 
 REPOSITORY = 'smallketchup82/ZkMacOS'
 ASSET = 'Zero-K-macOS-arm64.dmg'
@@ -224,7 +224,6 @@ def main():
     parser.add_argument('--check', action='store_true', help='Check signing keys, source pins and release metadata; do not build or upload.')
     parser.add_argument('--prepare-only', action='store_true', help='Build and sign artifacts without creating a GitHub draft.')
     parser.add_argument('--no-open', action='store_true', help='Print the draft editing URL without opening the browser.')
-    parser.add_argument('--iterm', action='store_true', help='Run in a new, visible iTerm window.')
     parser.add_argument('--plain', action='store_true', help='Print ordinary output without animations.')
     parser.add_argument('--verbose', action='store_true', help='Show all build output alongside progress.')
     args = parser.parse_args()
@@ -233,14 +232,6 @@ def main():
     args.private_key_file = args.private_key_file.expanduser().resolve()
     os.chdir(ROOT)
     os.environ['UV_CACHE_DIR'] = str(ROOT / 'build/uv-cache')
-    if args.iterm:
-        arguments = [arg for arg in sys.argv[1:] if arg != '--iterm']
-        for option, value in (('--notes-file', args.notes_file), ('--private-key-file', args.private_key_file)):
-            if value is not None and option in arguments:
-                arguments[arguments.index(option) + 1] = str(value)
-            arguments = [option + '=' + str(value) if arg.startswith(option + '=') else arg for arg in arguments]
-        open_iterm(['uv', 'run', '--python', 'python3', ROOT / 'scripts/create-release.py', *arguments])
-        return
     with BuildProgress('Prepare a local Zero-K release', 'release', 1 if args.check else 7,
                        plain=args.plain, verbose=args.verbose) as display:
         display.step(1, 'Check GitHub, source pins and the production signing key')

@@ -10,7 +10,6 @@ import fcntl
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -23,22 +22,6 @@ from rich.text import Text
 from rich.table import Column
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def open_iterm(command):
-    """Open a separate shell; never type into an existing interactive session."""
-    if not Path('/Applications/iTerm.app').exists():
-        raise RuntimeError('iTerm is not installed. Run again without --iterm in your terminal.')
-    script = '''on run argv
-        tell application "iTerm"
-            activate
-            set buildWindow to (create window with default profile)
-            tell current session of buildWindow to write text (item 1 of argv)
-        end tell
-    end run'''
-    shell_command = 'cd ' + shlex.quote(str(ROOT)) + ' && ' + shlex.join(map(str, command))
-    subprocess.run(['osascript', '-', shell_command], input=script, text=True, check=True)
-    print('Opened a new iTerm window. Logs: ' + str(ROOT / 'build/logs'))
 
 
 class BuildProgress:
@@ -167,14 +150,10 @@ class BuildProgress:
 
 def main():
     parser = argparse.ArgumentParser(description='Build the app with live progress and full logs.')
-    parser.add_argument('--iterm', action='store_true', help='Run in a new, visible iTerm window.')
     parser.add_argument('--plain', action='store_true', help='Print ordinary output without animations.')
     parser.add_argument('--verbose', action='store_true', help='Show all compiler output alongside progress.')
     parser.add_argument('--dev', action='store_true', help='Build the engine and lobby used by the Xcode launcher.')
     args = parser.parse_args()
-    if args.iterm:
-        open_iterm([ROOT / 'scripts/build-app.sh', *[arg for arg in sys.argv[1:] if arg != '--iterm']])
-        return
     env = {'ZKMACOS_BUILD_RAW': '1'}
     if args.dev:
         env['ZKMACOS_DIST_DIR'] = str(ROOT / 'build/launcher-dev')
