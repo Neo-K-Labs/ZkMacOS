@@ -43,6 +43,7 @@ harness = r'''
 #else
 constexpr uint32_t SDL_WINDOW_FULLSCREEN = 1, SDL_WINDOW_FULLSCREEN_DESKTOP = 0x1001;
 constexpr uint32_t SDL_WINDOW_MINIMIZED = 0x40, SDL_WINDOW_MAXIMIZED = 0x80;
+constexpr uint32_t SDL_WINDOW_SHOWN = 0x4;
 constexpr int SDL_FALSE = 0, SDL_TRUE = 1;
 struct SDL_Window { uint32_t flags = 0; };
 struct SDL_Rect { int x, y, w, h; };
@@ -65,7 +66,10 @@ void SDL_SetWindowSize(SDL_Window*, int, int) { calls.push_back("size"); }
 void SDL_SetWindowBordered(SDL_Window*, int) { calls.push_back("border"); }
 void SDL_MaximizeWindow(SDL_Window*) { calls.push_back("maximize"); }
 #endif
-namespace WindowManagerHelper { void SetWindowResizable(SDL_Window*, bool) {} }
+namespace WindowManagerHelper {
+    void SetWindowResizable(SDL_Window*, bool) {}
+    void LowerWindow(SDL_Window*) {}
+}
 #define LOG(...) ((void)0)
 #define LOG_L(...) ((void)0)
 struct int2 { int x, y; bool operator==(const int2&) const = default; };
@@ -78,6 +82,7 @@ struct Config {
 struct CGlobalRendering {
     bool borderless = false, fullScreen = false;
     bool macWindowModeOverride = false;
+    bool backgroundWindow = false;
     int winPosX = 100, winPosY = 100, winSizeX = 800, winSizeY = 600, numDisplays = 1;
     int2 minRes = {400, 300};
     SDL_Window* sdlWindow;
@@ -190,6 +195,18 @@ int main() {
     gr.SetFullScreen(false, true); assert(gr.fullScreen);
     window.flags = SDL_WINDOW_FULLSCREEN_DESKTOP;
     gr.SaveWindowPosAndSize(); assert(config.values["MacWindowMode"] == 0);
+    gr.backgroundWindow = true;
+    gr.SetFullScreen(false, true);
+    assert(!gr.fullScreen);
+    config.values["WindowBorderless"] = 1;
+    config.values["width"] = 1920;
+    config.values["height"] = 1080;
+    config.values["WindowPosX"] = config.values["WindowPosY"] = 0;
+    window.flags = SDL_WINDOW_SHOWN;
+    calls.clear();
+    gr.SetWindowAttributes(&window);
+    assert(std::find(calls.begin(), calls.end(), "enter") == calls.end());
+    assert(std::find(calls.begin(), calls.end(), "maximize") == calls.end());
     std::puts("PASS: fullscreen transitions, repeated apply, secondary display, failure and saved geometry");
 #endif
 }

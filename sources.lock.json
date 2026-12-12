@@ -1,11 +1,11 @@
 {
   "recoil": {
-    "url": "https://github.com/smallketchup82/RecoilEngine.git",
-    "revision": "a4fcc7feb493ed53fca50f7ab5cb9346edd8faf5",
-    "engine_version": "2026.07.04",
-    "upstream_base": "de69361239d8c8b1012dba3f5aa3122954ea4da3",
-    "branch": "macos/2026.07.04",
-    "upstream_tag": "2026.07.04"
+    "url": "https://github.com/Neo-K-Labs/RecoilEngine.git",
+    "revision": "4a8a8621190bc77146e41bcf9fe1aba8890ff3fe",
+    "engine_version": "2026.11.08",
+    "upstream_base": "5d49e1a83fe72a4f52e5923cd3d9c5e5b7118ad6",
+    "branch": "macos/2026.11.08",
+    "upstream_tag": "2026.11.08"
   },
   "chobby": {
     "url": "https://github.com/smallketchup82/Chobby.git",
