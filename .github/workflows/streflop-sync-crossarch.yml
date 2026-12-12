@@ -1,0 +1,97 @@
+name: STREFLOP Cross-Arch Sync Test
+
+# Adapted from beyond-all-reason/RecoilEngine#3079 for the pinned macOS engine.
+# The upstream comparator treats paired NaNs as equivalent.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.pin.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pin
+        run: echo "revision=$(jq -er '.recoil.revision' sources.lock.json)" >> "$GITHUB_OUTPUT"
+
+  build-and-run:
+    needs: engine
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: x86_64 (SSE)
+            mode: SSE
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            label: arm64 (NEON)
+            mode: NEON
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Neo-K-Labs/RecoilEngine
+          ref: ${{ needs.engine.outputs.revision }}
+          persist-credentials: false
+
+      - name: Init streflop + sse2neon submodules
+        run: git submodule update --init --recursive rts/lib/streflop rts/lib/sse2neon
+
+      - name: Configure
+        run: cmake -B build -S tools/sync-test -DCMAKE_BUILD_TYPE=Release -DSTREFLOP_MODE=${{ matrix.mode }}
+
+      - name: Build
+        run: cmake --build build --target streflop-float-test -j"$(nproc)"
+
+      - name: Run (52K tests)
+        run: ./build/streflop-float-test -n 10000 "streflop_results_${{ matrix.mode }}_${{ matrix.arch }}"
+
+      - name: Upload results
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: streflop-results-${{ matrix.mode }}-${{ matrix.arch }}
+          path: |
+            streflop_results_${{ matrix.mode }}_${{ matrix.arch }}.bin
+            streflop_results_${{ matrix.mode }}_${{ matrix.arch }}.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  cross-arch-compare:
+    name: Cross-arch (SSE x86_64 vs NEON arm64)
+    needs: [engine, build-and-run]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Neo-K-Labs/RecoilEngine
+          ref: ${{ needs.engine.outputs.revision }}
+          persist-credentials: false
+
+      - name: Download SSE (x86_64) results
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: streflop-results-SSE-x86_64
+          path: sse
+
+      - name: Download NEON (arm64) results
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: streflop-results-NEON-arm64
+          path: neon
+
+      - name: Compare (fails on any mismatch)
+        run: |
+          python3 tools/sync-test/compare_results.py \
+            "sse/streflop_results_SSE_x86_64.bin" \
+            "neon/streflop_results_NEON_arm64.bin"

@@ -1,7 +1,7 @@
 {
   "recoil": {
     "url": "https://github.com/Neo-K-Labs/RecoilEngine.git",
-    "revision": "4a8a8621190bc77146e41bcf9fe1aba8890ff3fe",
+    "revision": "85f8e38abe523595dd5f0646cee6c5db94494efd",
     "engine_version": "2026.11.08",
     "upstream_base": "5d49e1a83fe72a4f52e5923cd3d9c5e5b7118ad6",
     "branch": "macos/2026.11.08",
