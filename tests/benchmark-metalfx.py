@@ -2,7 +2,7 @@
 
 Usage: uv run tests/benchmark-metalfx.py --app /path/to/Zero-K.app
        --content /path/to/profile-with-maps-and-games --output build/benchmark
-The app must contain the GPU-sharing engine and Mesa patches. Do not run other
+The app must contain the Neo renderer engine and Mesa patches. Do not run other
 games or GPU workloads during measurement. Each case warms up for 15 seconds,
 records 30 seconds of frame intervals, takes a screenshot, and exits.
 """

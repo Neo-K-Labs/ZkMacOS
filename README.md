@@ -27,7 +27,7 @@ You still get the familiar Zero-K lobby, online matches, spectating, and skirmis
 | Steam sign-in | Use the Steam app on your Mac to sign in, use a Zero-K account instead, or play offline. |
 | Mac graphics and input fixes | The port adjusts things like water, reflections, window sizing, and trackpad behavior for macOS. |
 | MetalFX upscaling | In the Retina mode that sharpens only text and menus, you can also sharpen the game world without drawing it at full resolution. |
-| GPU Resource Sharing | An optional graphics setting that can cut down on work when drawing each frame. The app uses its standard graphics path if sharing isn't available. |
+| Neo renderer (experimental) | An optional graphics setting that can cut down on work when drawing each frame. The app uses its standard graphics path if sharing isn't available. |
 | DisplayLink | An experimental option that times frames to your display's refresh. It's off by default. |
 | Fullscreen around the camera notch | You can use the space beside the notch in fullscreen. Regular fullscreen and windowed play are still available. |
 | In-app updates | Automatic updates are on by default. The app waits until you're out of the game before installing an update. |

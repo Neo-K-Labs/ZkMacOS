@@ -45,7 +45,7 @@ function widget:Update()
 		stage = 4
 	elseif stage == 4 and elapsed > 11 then
 		Spring.SetConfigInt("MacGPUSharing", 0)
-		Spring.Echo("[GPU sharing probe] disabled; exercising CPU compatibility path")
+		Spring.Echo("[Neo renderer probe] disabled; exercising CPU compatibility path")
 		stage = 5
 	elseif stage == 5 and elapsed > 14 then
 		Spring.SendCommands("screenshot")
@@ -54,7 +54,7 @@ function widget:Update()
 		Spring.SetConfigInt("MacGPUSharing", 1)
 		Spring.SetConfigInt("XResolutionWindowed", 1101)
 		Spring.SetConfigInt("YResolutionWindowed", 733)
-		Spring.Echo("[GPU sharing probe] reenabled; resize to 1101x733")
+		Spring.Echo("[Neo renderer probe] reenabled; resize to 1101x733")
 		stage = 7
 	elseif stage == 7 and elapsed > 23 then
 		Spring.Echo("[Minimap probe]", Spring.GetMiniMapGeometry())

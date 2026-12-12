@@ -143,8 +143,8 @@ struct GameSettingsView: View {
                 }
                 .disabled(!launcher.canEditGameSetting(.hdr))
 
-                settingToggle(.gpuSharing, "GPU Resource Sharing",
-                              "Shares textures between the graphics engine and Metal to reduce pixel transfers through the CPU.")
+                settingToggle(.gpuSharing, "Neo renderer",
+                              "Experimental renderer that shares GPU textures directly with Metal to reduce CPU overhead.")
                 settingToggle(.displayLink, "DisplayLink Frame Pacing",
                               "Times frame starts to the display’s refresh cycle. Unlimited FPS takes precedence.")
             }

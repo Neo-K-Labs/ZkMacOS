@@ -1,6 +1,6 @@
 -- Install only in an isolated profile. Exercises HDR rendering and exits.
 function widget:GetInfo()
-	return {name = "macOS HDR validation probe", desc = "HDR display output, GPU sharing, viewport and resize validation",
+	return {name = "macOS HDR validation probe", desc = "HDR display output, Neo renderer, viewport and resize validation",
 		author = "OpenAI Codex", license = "GNU GPL v2 or later", layer = 0, enabled = true}
 end
 
