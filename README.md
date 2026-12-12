@@ -55,7 +55,7 @@ Go to **Settings → Telemetry** in the launcher to choose what to send, manage 
 
 ## AI disclosure
 
-OpenAI Codex was used extensively to help write this port's code, build tools, and documentation. The port has been tested locally and playtested by hand, but it hasn't been tested thoroughly across different Macs, long sessions, or multiplayer games.
+OpenAI Codex was used extensively to help write this port's code, build tools, and documentation. The port has been playtested in long sessions and multiplayer games, but it hasn't been tested on a wide range of Macs.
 
 This disclosure is about ZkMacOS. It doesn't describe how the upstream Zero-K projects were made.
 
