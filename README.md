@@ -23,7 +23,7 @@ You still get the familiar Zero-K lobby, online matches, spectating, and skirmis
 | Frame rate controls | New setups start with a 60 FPS cap. You can change it, and updates keep your existing choice. The FPS display shows your frame rate and Retina mode. |
 | Drag-to-install Mac app | Drag Zero-K into Applications. The app keeps your settings and downloaded game files separately. |
 | Mac launcher | Change graphics and trackpad settings or manage downloaded files before you start the game. |
-| Map and replay downloads | The app tries the ZkLib mirror first by default, then uses Zero-K's usual download source if needed. The lobby shows download speed and how long each transfer takes. |
+| Game, map and replay downloads | The app uses ZkLib for available downloads and falls back to Zero-K's usual sources. The lobby shows download progress. |
 | Steam sign-in | Use the Steam app on your Mac to sign in, use a Zero-K account instead, or play offline. |
 | Mac graphics and input fixes | The port adjusts things like water, reflections, window sizing, and trackpad behavior for macOS. |
 | MetalFX upscaling | In the Retina mode that sharpens only text and menus, you can also sharpen the game world without drawing it at full resolution. |
