@@ -87,7 +87,7 @@ struct ContentView: View {
 
             HStack {
                 if showLauncherVersion {
-                    Text("v\(launcher.version)")
+                    Text(launcher.build.badge)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

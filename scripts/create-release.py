@@ -242,6 +242,7 @@ def main():
             display.console.print('Preflight passed. Nothing built, uploaded or published.', markup=False)
             return
         environment = {'ZKMACOS_VERSION': tag, 'ZKMACOS_BUILD_NUMBER': build_number,
+                       'ZKMACOS_RELEASE_COMMIT': commit,
                        'SPARKLE_PUBLIC_ED_KEY': public_key, 'ZKMACOS_BUILD_RAW': '1', 'ZKMACOS_RELEASE_BUILD': '1'}
         display.step(2, 'Build and audit the app using local caches')
         display.run(['bash', 'scripts/build-app.sh'], env=environment)

@@ -112,6 +112,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-ccache-v1-${{ steps.toolchain.outputs.hash }}-${{ github.sha }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-ccache-v1-${{ steps.toolchain.outputs.hash }}-
       - name: Build and audit the ARM64 app
+        env:
+          ZKMACOS_RELEASE_COMMIT: ${{ github.sha }}
         run: ./scripts/build-app.sh
       - name: Run settings and release checks
         run: |

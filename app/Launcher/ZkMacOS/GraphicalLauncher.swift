@@ -6,6 +6,32 @@ import SwiftUI
 import Sparkle
 #endif
 
+// Read only the launcher's own manifest. An Xcode launcher can use a
+// separately built game payload whose source revision is different.
+struct LauncherBuild {
+    let commit: String?
+    let version: String?
+
+    init(metadata: [String: String]) {
+        commit = metadata["app_commit"].flatMap { $0.wholeMatch(of: #/[0-9a-f]{40}/#) == nil ? nil : $0 }
+        let assigned = metadata["build_kind"] == "release" ? metadata["release_version"] : nil
+        if commit != nil, let label = assigned ?? metadata["app_tag"],
+           label.wholeMatch(of: #/[0-9]{6}\.[0-9]{2}\.(0|[1-9][0-9]*)/#) != nil {
+            version = label
+        } else {
+            version = nil
+        }
+    }
+
+    var badge: String { version.map { "v\($0)" } ?? "DEV" }
+
+    static func metadata(in bundle: Bundle) -> [String: String] {
+        guard let url = bundle.url(forResource: "port-build", withExtension: "json"),
+              let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+}
+
 @MainActor
 final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject {
     static let discordInvite = "https://nk.smkt.ca"
@@ -145,9 +171,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         return preferences.object(forKey: key) == nil ? preference.defaultValue : preferences.bool(forKey: key)
     }
 
-    var version: String {
-        (game?.bundle ?? .main).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
-    }
+    let build = LauncherBuild(metadata: LauncherBuild.metadata(in: .main))
 
     #if ZKMACOS_PACKAGED
     private let updateRequestID = UUID().uuidString

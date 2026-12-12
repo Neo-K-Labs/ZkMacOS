@@ -92,11 +92,12 @@ struct AboutSettingsView: View {
     private var versions: some View {
         let game = launcher.game
         let baseline = game.flatMap { try? ZeroKCompatibility.Baseline.load(from: $0.resources) }
-        let build = game.flatMap { try? Data(contentsOf: $0.resources.appendingPathComponent("port-build.json")) }
-            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-        let launcherVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let portVersion = build["app_version"]
-            ?? game?.bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let build = game.map { LauncherBuild.metadata(in: $0.bundle) } ?? [:]
+        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let updaterVersion = shortVersion.flatMap { version in
+            buildNumber.map { "\(version) (build \($0))" }
+        }
         let chobby = build["chobby_commit"].map { commit in
             "\(build["chobby_version"] ?? "macos-source") (\(commit.prefix(8)))"
         } ?? build["chobby_version"]
@@ -112,12 +113,12 @@ struct AboutSettingsView: View {
                 .accessibilityAddTraits(.isHeader)
 
             Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 4) {
-                if let launcherVersion, launcherVersion == portVersion {
-                    versionRow("Launcher & ZkMacOS", launcherVersion,
-                               help: "Version shared by the launcher and the bundled macOS port.")
-                } else {
-                    versionRow("Launcher", launcherVersion, help: "Version of the launcher you have open.")
-                    versionRow("ZkMacOS", portVersion, help: "Version of the macOS port package this launcher runs.")
+                versionRow("Launcher", launcher.build.badge, help: "Release version or development build.")
+                versionRow("Source commit", launcher.build.commit.map { String($0.prefix(12)) },
+                           help: launcher.build.commit ?? "Launcher source revision unavailable.")
+                versionRow("Sparkle", updaterVersion, help: "Bundle version and build number used for update checks.")
+                if let game, game.bundle.bundleURL != Bundle.main.bundleURL {
+                    versionRow("ZkMacOS", build["app_version"], help: "Version of the separate game payload.")
                 }
                 versionRow("Chobby", chobby, help: "Version and source revision of the bundled Zero-K lobby.")
                 versionRow("Engine", build["engine_version"] ?? baseline?.recoil.engineVersion,

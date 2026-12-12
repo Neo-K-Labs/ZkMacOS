@@ -12,6 +12,8 @@ import hashlib
 import base64
 from zipfile import ZipFile
 
+from build_identity import source_metadata
+
 root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('bundle_libraries', Path(__file__).with_name('bundle-libraries.py'))
 libraries = importlib.util.module_from_spec(spec)
@@ -150,7 +152,7 @@ for name in ('LICENSE.txt', 'ThirdPartyNotices.txt'):
     copy(dotnet / name, resources / 'licenses' / ('dotnet-' + name))
 copy(root / 'sources.lock.json', resources / 'sources.lock.json')
 pins = json.loads((root / 'sources.lock.json').read_text())
-port_build = {'app_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
+port_build = {**source_metadata(root, os.environ),
               'app_version': version, 'app_build': info['CFBundleVersion'],
               'engine_version': pins['recoil']['engine_version']}
 port_build['build_kind'] = 'release' if is_release else 'development'

@@ -18,6 +18,24 @@ struct UpdateChecks {
         func restoreEngine() { engine = "2026.07.04" }
     }
 
+    private static func checkBuildIdentity() {
+        let commit = String(repeating: "a", count: 40)
+        var manifest = ["app_commit": commit, "app_version": "202611.30.4", "app_build": "15"]
+        precondition(LauncherBuild(metadata: [:]).badge == "DEV")
+        precondition(LauncherBuild(metadata: ["app_tag": "202612.12.0"]).badge == "DEV")
+        precondition(LauncherBuild(metadata: manifest).badge == "DEV")
+        manifest["app_tag"] = "202612.12.0"
+        precondition(LauncherBuild(metadata: manifest).badge == "v202612.12.0")
+        manifest["app_tag"] = "202612.12.0-2-g1234567"
+        precondition(LauncherBuild(metadata: manifest).badge == "DEV")
+        manifest["app_tag"] = nil
+        manifest["release_version"] = "202611.30.4"
+        precondition(LauncherBuild(metadata: manifest).badge == "DEV")
+        manifest["build_kind"] = "release"
+        let official = LauncherBuild(metadata: manifest)
+        precondition(official.badge == "v202611.30.4" && official.commit == commit)
+    }
+
     private static func checkShortcut() {
         var keys = DeveloperShortcut()
         func type(_ text: String, at start: TimeInterval = 0) -> [DeveloperShortcut.Action] {
@@ -206,6 +224,7 @@ struct UpdateChecks {
     }
 
     static func run() {
+        checkBuildIdentity()
         checkShortcut()
         let bundle = URL(fileURLWithPath: "/Applications/Zero-K.app")
         for command in ["/Applications/Zero-K.app/Contents/MacOS/spring",

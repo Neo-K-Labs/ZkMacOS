@@ -63,7 +63,7 @@ struct GeneralSettingsView: View {
 
                     Spacer()
 
-                    Text("Version \(launcher.version)")
+                    Text(launcher.build.badge)
                         .foregroundStyle(.secondary)
                 }
                 if !launcher.updatesAvailable {
