@@ -15,7 +15,7 @@
     "supported_game_version": "Zero-K v1.14.12.5"
   },
   "infrastructure": {
-    "url": "https://github.com/smallketchup82/Zero-K-Infrastructure.git",
-    "revision": "d8c8e6fc506d75cc971d9ed0b050cee4c80967b5"
+    "url": "https://github.com/Neo-K-Labs/Zero-K-Infrastructure.git",
+    "revision": "5231e6c9ef5f511c7c5c08a1bf1fcbbb40f06a0b"
   }
 }

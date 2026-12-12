@@ -72,7 +72,7 @@ struct GameSettingsView: View {
 
             Section("Downloads & Storage") {
                 settingToggle(.fastCDN, "ZkLib CDN Downloads",
-                              "Tries the Cloudflare mirror first for maps and replays, then falls back to Zero-K’s download source. Quit Zero-K to change this setting.")
+                              "Uses ZkLib for available Zero-K game versions, maps and replays. Games use Rapid when it can reuse cached files or the mirror fails. Quit Zero-K to change this setting.")
 
                 settingToggle(.streamMaps, "Stream Maps",
                               "Keeps downloaded maps temporarily on disk. The cache is cleared as you switch maps, leave a room, or quit Zero-K. Maps may need to be downloaded again.")
