@@ -88,7 +88,7 @@ end
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tag', required=True)
-    parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', 'smallketchup82/ZkMacOS'))
+    parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', 'Neo-K-Labs/ZkMacOS'))
     args = parser.parse_args()
     release_version(args.tag)
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', args.repository):

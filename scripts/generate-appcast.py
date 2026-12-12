@@ -79,4 +79,4 @@ def generate_appcast(directory, tool, private_key, repository, *, delta=None):
 if __name__ == '__main__':
     generate_appcast(ROOT / 'dist', ROOT / '.cache/sparkle-2.10.1/bin/sign_update',
                      os.environ['SPARKLE_PRIVATE_ED_KEY'],
-                     os.environ.get('GITHUB_REPOSITORY', 'smallketchup82/ZkMacOS'))
+                     os.environ.get('GITHUB_REPOSITORY', 'Neo-K-Labs/ZkMacOS'))

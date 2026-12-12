@@ -3,10 +3,10 @@ cask "zkmacos" do
   version "202611.30.4"
   sha256 "9f8efd0bcf8a1d05b8f064f6621d578924a340f689e1e320eaf49004efddb731"
 
-  url "https://github.com/smallketchup82/ZkMacOS/releases/download/202611.30.4/Zero-K-macOS-arm64.dmg"
+  url "https://github.com/Neo-K-Labs/ZkMacOS/releases/download/202611.30.4/Zero-K-macOS-arm64.dmg"
   name "ZkMacOS"
   desc "Unofficial, experimental Apple Silicon port of Zero-K"
-  homepage "https://github.com/smallketchup82/ZkMacOS"
+  homepage "https://github.com/Neo-K-Labs/ZkMacOS"
 
   livecheck do
     url :url
@@ -22,7 +22,7 @@ cask "zkmacos" do
 
   caveats <<~EOS
     This experimental third-party client is not supported by the Zero-K developers.
-    Report port bugs at https://github.com/smallketchup82/ZkMacOS/issues.
+    Report port bugs at https://github.com/Neo-K-Labs/ZkMacOS/issues.
     The app is not Developer ID signed or notarized; macOS may require approval.
     Settings and downloads remain in ~/Library/Application Support/Zero-K.
   EOS

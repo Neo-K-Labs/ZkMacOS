@@ -39,7 +39,7 @@ class LocalReleaseChecks(unittest.TestCase):
         display = Mock()
         expected = [release.ASSET, release.ASSET + '.sha256', 'appcast.xml']
         metadata = {'isDraft': True, 'assets': [{'name': name} for name in expected],
-                    'url': 'https://github.com/smallketchup82/ZkMacOS/releases/tag/untagged-test'}
+                    'url': 'https://github.com/Neo-K-Labs/ZkMacOS/releases/tag/untagged-test'}
         with patch.object(release.subprocess, 'check_output', return_value=json.dumps(metadata)):
             url = release.create_draft(display, '202610.29.0', 'a' * 40, Path('/tmp/my notes.md'))
         command = list(map(str, display.run.call_args.args[0]))

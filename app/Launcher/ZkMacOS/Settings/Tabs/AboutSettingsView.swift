@@ -37,7 +37,7 @@ struct AboutSettingsView: View {
                             .frame(width: 18, height: 15)
                     }
 
-                    aboutLink("GitHub repository", url: "https://github.com/smallketchup82/ZkMacOS") {
+                    aboutLink("GitHub repository", url: "https://github.com/Neo-K-Labs/ZkMacOS") {
                         Image(systemName: "chevron.left.forwardslash.chevron.right")
                     }
 
@@ -152,7 +152,7 @@ struct AboutSettingsView: View {
 
             Text("**Supporting projects** · Thanks to the contributors behind Sparkle, SDL, .NET, Steamworks.NET, and the other libraries used by the port.")
 
-            if let url = URL(string: "https://github.com/smallketchup82/ZkMacOS/wiki/Licensing-and-Credits") {
+            if let url = URL(string: "https://github.com/Neo-K-Labs/ZkMacOS/wiki/Licensing-and-Credits") {
                 Link("Full credits and licenses", destination: url)
             }
         }

@@ -623,7 +623,7 @@ extension CrashReporting {
         if let game = match {
             environment += "\n" + ["game", "version", "map", "game_id", "frame", "game_seconds"].compactMap { key in game[key].map { "\(key): \($0)" } }.joined(separator: "\n")
         }
-        var url = URLComponents(string: "https://github.com/smallketchup82/ZkMacOS/issues/new")!
+        var url = URLComponents(string: "https://github.com/Neo-K-Labs/ZkMacOS/issues/new")!
         url.queryItems = [URLQueryItem(name: "template", value: "bug-report.yml"), URLQueryItem(name: "environment", value: environment),
             URLQueryItem(name: "files", value: (id.map { "Sentry report ID: \($0)\n" } ?? "") + notes)]
         return url.url!

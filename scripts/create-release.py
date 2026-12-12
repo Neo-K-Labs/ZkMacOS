@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from build_progress import BuildProgress, ROOT
 
-REPOSITORY = 'smallketchup82/ZkMacOS'
+REPOSITORY = 'Neo-K-Labs/ZkMacOS'
 ASSET = 'Zero-K-macOS-arm64.dmg'
 SPARKLE = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
 
@@ -276,7 +276,7 @@ def main():
         notes_file = args.notes_file or ROOT / 'build/release-notes.md'
         if not args.notes_file:
             notes_file.write_text('Unofficial, experimental Zero-K client for Apple Silicon Macs running macOS 26 or newer.\n\n'
-                                  'Download the DMG and drag `Zero-K.app` into `Applications`; see the [installation guide](https://github.com/smallketchup82/ZkMacOS/wiki/Installation).\n\n'
+                                  'Download the DMG and drag `Zero-K.app` into `Applications`; see the [installation guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Installation).\n\n'
                                   f'Source commit: {commit}\n')
         url = create_draft(display, tag, commit, notes_file, delta=delta[0] if delta else None)
         display.console.print('Draft editor: ' + url, markup=False)

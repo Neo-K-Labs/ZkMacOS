@@ -27,7 +27,7 @@ class CaskChecks(unittest.TestCase):
         self.output = self.directory / 'Casks/zkmacos.rb'
 
     def update(self, tag):
-        return updater.update_cask(tag, self.dmg, self.checksum, self.output, 'smallketchup82/ZkMacOS')
+        return updater.update_cask(tag, self.dmg, self.checksum, self.output, 'Neo-K-Labs/ZkMacOS')
 
     def test_pins_release_checksum_and_supported_platform(self):
         self.assertTrue(self.update('202610.27.0'))

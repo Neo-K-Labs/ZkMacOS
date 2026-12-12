@@ -125,7 +125,7 @@ info = {'CFBundleExecutable': 'Zero-K', 'CFBundleIdentifier': 'org.zerok.macos',
 info.update(plistlib.loads(asset_info.read_bytes()))
 info['CFBundleIconFile'] = 'Zero-K.icns'
 if public_key:
-    info.update({'SUFeedURL': 'https://github.com/smallketchup82/ZkMacOS/releases/latest/download/appcast.xml',
+    info.update({'SUFeedURL': 'https://github.com/Neo-K-Labs/ZkMacOS/releases/latest/download/appcast.xml',
                  'SUPublicEDKey': public_key, 'SUEnableAutomaticChecks': True,
                  'SUAutomaticallyUpdate': True, 'SUScheduledCheckInterval': 3600,
                  'SUVerifyUpdateBeforeExtraction': True,
