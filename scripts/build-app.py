@@ -137,7 +137,7 @@ for source, name in ((root / 'LICENSE', 'ZkMacOS-GPL.txt'),
                     (root / '.cache/steamworks-2025.164.1/LICENSE.txt', 'Steamworks.NET-MIT.txt'),
                     (engine_source / 'cont/fonts/COPYING', 'FreeSans-license.txt')):
     copy(source, resources / 'licenses' / name)
-copy(root / 'docs/THIRD-PARTY.md', resources / 'licenses/THIRD-PARTY.md')
+copy(root / 'THIRD_PARTY.md', resources / 'licenses/THIRD-PARTY.md')
 with tarfile.open(root / '.cache/mesa-26.3.0.tar.xz') as archive:
     for member in archive.getmembers():
         parts = Path(member.name).parts[1:]

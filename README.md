@@ -111,6 +111,6 @@ Upstream projects, libraries, assets, and ported files retain their own
 copyrights and licenses. This includes the infrastructure launcher's GPL v3
 license and the separate licenses of bundled dependencies; this grant does
 not relicense third-party work. See
-[third-party notices](docs/THIRD-PARTY.md) and [licensing/credits](https://github.com/smallketchup82/ZkMacOS/wiki/Licensing-and-Credits). The app also carries notices under
+[third-party notices](THIRD_PARTY.md) and [licensing/credits](https://github.com/smallketchup82/ZkMacOS/wiki/Licensing-and-Credits). The app also carries notices under
 `Zero-K.app/Contents/Resources/licenses/` and records native dependencies and
 source revisions under `Contents/Resources/`.
