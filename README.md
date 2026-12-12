@@ -11,7 +11,7 @@ ZkMacOS brings the free strategy game [Zero-K](https://zero-k.info/) to Apple Si
 
 ## What this adds to Zero-K
 
-You still get the familiar Zero-K lobby, online matches, spectating, and skirmishes against the AI. Here's what the Mac version adds:
+You still get the familiar Zero-K lobby, online matches, spectating, and skirmishes against the AI. Here's what the [current download](https://github.com/Neo-K-Labs/ZkMacOS/releases/latest) adds:
 
 | Feature | What it means for you |
 | --- | --- |
@@ -20,8 +20,10 @@ You still get the familiar Zero-K lobby, online matches, spectating, and skirmis
 | Trackpad camera controls | Pan with two fingers, pinch to zoom, or hold Option and swipe with two fingers to tilt. You can adjust sensitivity and momentum or try three-finger tilt. |
 | Retina display modes | Pick standard resolution, sharp text and menus, or full Retina if you want the whole game drawn at full resolution. |
 | HDR on supported displays | Turn on HDR in Graphics settings for brighter highlights without making the menus brighter. |
-| FPS display | See your frame rate and which Retina mode you're using while you play. |
+| Frame rate controls | New setups start with a 60 FPS cap. You can change it, and updates keep your existing choice. The FPS display shows your frame rate and Retina mode. |
 | Drag-to-install Mac app | Drag Zero-K into Applications. The app keeps your settings and downloaded game files separately. |
+| Mac launcher | Change graphics and trackpad settings or manage downloaded files before you start the game. |
+| Map and replay downloads | The app tries the ZkLib mirror first by default, then uses Zero-K's usual download source if needed. The lobby shows download speed and how long each transfer takes. |
 | Steam sign-in | Use the Steam app on your Mac to sign in, use a Zero-K account instead, or play offline. |
 | Mac graphics and input fixes | The port adjusts things like water, reflections, window sizing, and trackpad behavior for macOS. |
 | MetalFX upscaling | In the Retina mode that sharpens only text and menus, you can also sharpen the game world without drawing it at full resolution. |
@@ -32,7 +34,7 @@ You still get the familiar Zero-K lobby, online matches, spectating, and skirmis
 | Optional chat announcement | Announcing in all-chat that you're on a Mac is off by default. The shared “Playing on MacOS” marker at your commander's starting spot is on by default. |
 | Crash and bug reporting | Choose what to send in the launcher settings. See [Privacy](#privacy) for the defaults. |
 
-Some options may be missing from older releases. If you're trying ZkMacOS for the first time, start with a skirmish before taking it into ranked play. See [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Issues) for problems to watch for.
+Some options may be missing from older releases. Optional graphics settings don't always improve performance; results depend on your Mac and display. If you're trying ZkMacOS for the first time, start with a skirmish before taking it into ranked play. See [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Issues) for problems to watch for.
 
 ## Documentation
 
