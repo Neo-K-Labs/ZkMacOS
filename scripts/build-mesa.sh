@@ -15,12 +15,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK_DIR="$(mkdir -p "$1" && cd "$1" && pwd)"
 PREFIX="$(mkdir -p "$2" && cd "$2" && pwd)"
-MESA_VERSION=26.3.0-rc1
+MESA_VERSION=26.3.0
 MOLTENVK_DIR="${MOLTENVK_DIR:-$(brew --prefix molten-vk)}"
 LLVM_PREFIX="${LLVM_PREFIX:-$(brew --prefix llvm)}"
 # Mono also ships pkg-config, but it cannot discover Homebrew dependencies.
 export PKG_CONFIG="$(brew --prefix)/bin/pkg-config"
 MESA_SRC="$WORK_DIR/mesa-$MESA_VERSION"
+MESA_BUILD="$WORK_DIR/build-$MESA_VERSION"
+KK_BUILD="$WORK_DIR/build-kk-$MESA_VERSION"
 LIBCLC_VERSION=22.1.8.3
 LIBCLC_SRC="$WORK_DIR/mesa-libclc-$LIBCLC_VERSION"
 LIBCLC_PREFIX="$WORK_DIR/libclc-install"
@@ -84,8 +86,8 @@ COMMON_ARGS=(
 )
 
 RECONFIGURE=
-[ -d "$WORK_DIR/build/meson-private" ] && RECONFIGURE=--reconfigure
-meson setup $RECONFIGURE "$WORK_DIR/build" "$MESA_SRC" "${COMMON_ARGS[@]}" \
+[ -d "$MESA_BUILD/meson-private" ] && RECONFIGURE=--reconfigure
+meson setup $RECONFIGURE "$MESA_BUILD" "$MESA_SRC" "${COMMON_ARGS[@]}" \
 	-Dopengl=true \
 	-Degl=enabled \
 	-Dgles2=enabled \
@@ -94,18 +96,18 @@ meson setup $RECONFIGURE "$WORK_DIR/build" "$MESA_SRC" "${COMMON_ARGS[@]}" \
 	-Dllvm=disabled \
 	-Dmoltenvk-dir="$MOLTENVK_DIR" \
 	-Dvulkan-loader-rpath=@loader_path/../lib
-ninja -C "$WORK_DIR/build" -j "${BUILD_JOBS:-4}" install
+ninja -C "$MESA_BUILD" -j "${BUILD_JOBS:-4}" install
 
 RECONFIGURE=
-[ -d "$WORK_DIR/build-kk/meson-private" ] && RECONFIGURE=--reconfigure
+[ -d "$KK_BUILD/meson-private" ] && RECONFIGURE=--reconfigure
 PATH="$LLVM_PREFIX/bin:$PATH" PKG_CONFIG_PATH="$LIBCLC_PREFIX/share/pkgconfig:${PKG_CONFIG_PATH:-}" \
-	meson setup $RECONFIGURE "$WORK_DIR/build-kk" "$MESA_SRC" "${COMMON_ARGS[@]}" \
+	meson setup $RECONFIGURE "$KK_BUILD" "$MESA_SRC" "${COMMON_ARGS[@]}" \
 	-Dopengl=false \
 	-Degl=disabled \
 	-Dgles2=disabled \
 	-Dgallium-drivers= \
 	-Dvulkan-drivers=kosmickrisp \
 	-Dllvm=enabled
-PATH="$LLVM_PREFIX/bin:$PATH" ninja -C "$WORK_DIR/build-kk" -j "${BUILD_JOBS:-4}" install
+PATH="$LLVM_PREFIX/bin:$PATH" ninja -C "$KK_BUILD" -j "${BUILD_JOBS:-4}" install
 shasum -a 256 "$ROOT/assets.lock.json" "$ROOT/scripts/build-mesa.sh" "$ROOT/patches/mesa-gpu-sharing.patch" \
 	| shasum -a 256 > "$PREFIX/.zk-build-inputs.sha256"

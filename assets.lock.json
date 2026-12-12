@@ -14,11 +14,11 @@
     "sha256": "9161dd60ee2d02b0f0df08aafe17ad51214b5e11d279be8d85240b2cf7b08766"
   },
   "mesa": {
-    "url": "https://archive.mesa3d.org/mesa-26.3.0-rc1.tar.xz",
-    "file": "mesa-26.3.0-rc1.tar.xz",
+    "url": "https://archive.mesa3d.org/mesa-26.3.0.tar.xz",
+    "file": "mesa-26.3.0.tar.xz",
     "extract": null,
     "kind": "file",
-    "sha256": "63327d58a51d189c1d1600746c505609bba5c495123b4e51de4e0c038b745542",
+    "sha256": "91d729aa68bb89e4ec857841300bbe922bcb3e52b1f97566ca83930d3b28343a",
     "patches": {
       "mesa-gpu-sharing.patch": "cff8a094263a9f72d17177b49958aab0a981a25d7028d8ab44ebaa0d3170ba58"
     }

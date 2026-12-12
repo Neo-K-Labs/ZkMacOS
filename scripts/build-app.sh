@@ -22,7 +22,7 @@ step 3 "Build Mesa graphics libraries (reuse cache when unchanged)"
 if [ ! -f build/mesa/lib/libEGL.1.dylib ] || \
 	[ "$(cat build/mesa/.zk-build-inputs.sha256 2>/dev/null || true)" != "$MESA_CONFIGURATION" ]; then
 	mkdir -p build/mesa-work
-	cp .cache/mesa-26.3.0-rc1.tar.xz build/mesa-work/mesa-26.3.0-rc1.tar
+	cp .cache/mesa-26.3.0.tar.xz build/mesa-work/mesa-26.3.0.tar
 	cp .cache/mesa-libclc-22.1.8.3.tar.bz2 build/mesa-work/
 	bash scripts/build-mesa.sh "$ROOT/build/mesa-work" "$ROOT/build/mesa" 2>&1 | tee build/logs/mesa.log
 fi
