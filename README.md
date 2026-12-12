@@ -1,116 +1,64 @@
 # ZkMacOS
 
-Play [Zero-K](https://zero-k.info/) on Apple Silicon Macs with GPU acceleration,
-native trackpad gestures, and crisp Retina text. ZkMacOS packages custom Recoil,
-Chobby, and launcher builds into a self-contained `Zero-K.app` for **macOS 26
-or newer**.
+ZkMacOS brings the free strategy game [Zero-K](https://zero-k.info/) to Apple Silicon Macs. It adds Mac trackpad controls, sharp Retina text, and graphics that run on your Mac's GPU. You'll need **macOS 26 or newer**. Intel Macs aren't supported.
 
-**[Download the DMG](https://github.com/smallketchup82/ZkMacOS/releases/latest)** ·
-[Installation guide](https://github.com/smallketchup82/ZkMacOS/wiki/Installation) ·
-[Wiki](https://github.com/smallketchup82/ZkMacOS/wiki) ·
-[Discord](https://nk.smkt.ca)
-
-# ⚠️ READ BEFORE PLAYING ⚠️ 
+# ⚠️ READ BEFORE PLAYING ⚠️
 > 1. **DO NOT send ZkMacOS bug reports to the official Zero-K developers. [File issues in this repository](https://github.com/smallketchup82/ZkMacOS/issues) instead.**
 > 2. **ZkMacOS is a third-party client. It is not endorsed by or officially supported by the Zero-K developers.**
 > 3. **This port is built on experimental technology and has not been thoroughly tested. Bugs and breakage are to be expected. Understand that risk before putting Elo on the line in a ranked game. If you choose to play using ZkMacOS and your client crashes during a game, that is entirely your fault. You accept responsibility for the resulting loss or rating change.**
 
+**[Download Zero-K for Mac](https://github.com/Neo-K-Labs/ZkMacOS/releases/latest)** · [Install guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Installation) · [Wiki](https://github.com/Neo-K-Labs/ZkMacOS/wiki) · [Discord](https://nk.smkt.ca)
+
 ## What this adds to Zero-K
 
-| Feature | What you get |
+You still get the familiar Zero-K lobby, online matches, spectating, and skirmishes against the AI. Here's what the Mac version adds:
+
+| Feature | What it means for you |
 | --- | --- |
-| Native Apple Silicon support | ARM64 engine, AI, and launcher helper. No Wine, Rosetta, Mono, or separately installed .NET runtime needed to play. |
-| GPU acceleration on macOS | An experimental Mesa graphics stack runs the engine's OpenGL rendering through Zink and KosmicKrisp to Metal 4, rather than software rendering. |
-| Trackpad camera controls | Two-finger pan, pinch zoom, Option + two-finger tilt, and optional three-finger tilt, with sensitivity and momentum settings. |
-| Optional macOS HDR output | Preserves the game's existing bright lighting for HDR displays, with normal-brightness UI. Toggle it in Graphics settings. |
-| Retina rendering modes | Choose standard resolution, crisp text and UI with a lower-resolution world, or full-resolution Retina rendering. |
-| Native performance display | An FPS counter showing frame interval and the active Retina mode. |
-| macOS application packaging | A drag-to-install DMG, a self-contained app with the Zero-K icon, and writable data kept in Application Support. |
-| Native Steam login integration | A bundled ARM64 helper connects the lobby to your installed Steam client. Ordinary account login and offline play are also available. |
-| macOS graphics and input fixes | Changes for water rendering, reflections, Retina sizing, window behavior, and trackpad input in the custom engine and lobby. |
-| Optional MetalFX spatial upscaling | Upscales the world in Retina text and UI mode while keeping the UI at native resolution. |
-| Optional GPU resource sharing | Shares Mesa textures with MetalFX/Metal presentation; falls back to CPU transfers when unavailable. |
-| Experimental DisplayLink pacing | A live on/off graphics setting for display-driven frame pacing; off by default because a general improvement has not been established. |
-| Optional notchful fullscreen | Covers the camera-housing area and adapts the resource bar to the active notch; ordinary fullscreen/windowed layouts remain available. |
-| Native in-app updates | Automatic updates are on by default. Sparkle checks at launch and hourly while open, verifies signed updates from GitHub, and defers installation while a game is running. |
-| Configurable start announcements | The all-chat ZkMacOS notice is opt-in. A shared “Playing on MacOS” marker at your commander's spawn is enabled by default. |
-| Optional macOS-port reporting | Shared crash and error preferences for the launcher and game, optional game attachments, and manual bug reports. Development builds never upload to Sentry. |
+| Runs natively on Apple Silicon | Download the app and play without Wine, Rosetta, or a separate .NET install. |
+| GPU-accelerated graphics | The game uses your Mac's GPU to draw the world. The graphics support is still experimental. |
+| Trackpad camera controls | Pan with two fingers, pinch to zoom, or hold Option and swipe with two fingers to tilt. You can adjust sensitivity and momentum or try three-finger tilt. |
+| Retina display modes | Pick standard resolution, sharp text and menus, or full Retina if you want the whole game drawn at full resolution. |
+| HDR on supported displays | Turn on HDR in Graphics settings for brighter highlights without making the menus brighter. |
+| FPS display | See your frame rate and which Retina mode you're using while you play. |
+| Drag-to-install Mac app | Drag Zero-K into Applications. The app keeps your settings and downloaded game files separately. |
+| Steam sign-in | Use the Steam app on your Mac to sign in, use a Zero-K account instead, or play offline. |
+| Mac graphics and input fixes | The port adjusts things like water, reflections, window sizing, and trackpad behavior for macOS. |
+| MetalFX upscaling | In the Retina mode that sharpens only text and menus, you can also sharpen the game world without drawing it at full resolution. |
+| GPU Resource Sharing | An optional graphics setting that can cut down on work when drawing each frame. The app uses its standard graphics path if sharing isn't available. |
+| DisplayLink | An experimental option that times frames to your display's refresh. It's off by default. |
+| Fullscreen around the camera notch | You can use the space beside the notch in fullscreen. Regular fullscreen and windowed play are still available. |
+| In-app updates | Automatic updates are on by default. The app waits until you're out of the game before installing an update. |
+| Optional chat announcement | Announcing in all-chat that you're on a Mac is off by default. The shared “Playing on MacOS” marker at your commander's starting spot is on by default. |
+| Crash and bug reporting | Choose what to send in the launcher settings. See [Privacy](#privacy) for the defaults. |
 
-This keeps Zero-K's own Chobby lobby, multiplayer, spectating, downloads, and AI
-skirmishes. Those are existing Zero-K features; this project makes them usable
-through this macOS port. Multiplayer synchronization and long-session stability
-still need broader testing. Connecting to a server is not proof of compatibility.
-See [known issues](https://github.com/smallketchup82/ZkMacOS/wiki/Known-Issues) and the [validation backlog](https://github.com/smallketchup82/ZkMacOS/wiki/Development-Validation).
-
-The list describes the current source. Older published releases may not include
-every option. Optional rendering features do not guarantee higher FPS or lower
-power use.
-
-Production builds check the live lobby’s engine and game requirements at startup
-and reuse a successful check for 30 seconds when you press Play. The launcher
-also checks the stable Rapid game and Chobby releases within the same nine-second
-window. A confirmed version mismatch blocks Play. If Rapid or GitHub is
-unavailable, a compatible live lobby is enough to play. Development builds skip
-these checks by default. Set `COMPAT_CHECK=true` or `COMPAT_CHECK=false` in the
-launch environment to override the default for either build.
-
-Open `Zero-K.app` to reach the graphical launcher, where you can play or change
-game settings. `scripts/build-app.sh` packages the launcher and game together.
-Use `scripts/build-app.sh --dev` to build the game bundle used by the Xcode launcher.
-
-Keep `recoil.engine_version`, `chobby.upstream_base`, and
-`chobby.supported_game_version` in `sources.lock.json` aligned with what the
-port has been built and tested against.
+Some options may be missing from older releases. If you're trying ZkMacOS for the first time, start with a skirmish before taking it into ranked play. See [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Issues) for problems to watch for.
 
 ## Documentation
 
-The [wiki](https://github.com/smallketchup82/ZkMacOS/wiki) contains the player
-and developer guides. The DMG is the primary installation method; Homebrew is
-an optional convenience covered below it in the installation guide.
+1. Download **Zero-K-macOS-arm64.dmg** from the [latest release](https://github.com/Neo-K-Labs/ZkMacOS/releases/latest).
+2. Open the download, drag **Zero-K** into **Applications**, and open it from there. macOS may block it because the app isn't notarized. The [installation guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Installation) shows how to approve a copy you trust, and also covers Homebrew if you prefer it.
+3. Click **Play** in the launcher. In the Zero-K lobby, sign in or choose offline play. The lobby downloads the game and maps as you need them, so you'll need internet access for the first setup.
 
-| Playing Zero-K | Developing ZkMacOS |
-| --- | --- |
-| [Install the app](https://github.com/smallketchup82/ZkMacOS/wiki/Installation) | [Set up the development environment](https://github.com/smallketchup82/ZkMacOS/wiki/Development-Setup) |
-| [Configure graphics, trackpad and game settings](https://github.com/smallketchup82/ZkMacOS/wiki/Configuration) | [Build and test a local app](https://github.com/smallketchup82/ZkMacOS/wiki/Development-Build-and-Test) |
-| [Troubleshoot problems](https://github.com/smallketchup82/ZkMacOS/wiki/Troubleshooting) | [Create a release locally](https://github.com/smallketchup82/ZkMacOS/wiki/Development-Releases) |
-| [Get help](https://github.com/smallketchup82/ZkMacOS/wiki/Getting-Help) | [Contribute code or documentation](https://github.com/smallketchup82/ZkMacOS/wiki/Contributing) |
-| [Report a bug](https://github.com/smallketchup82/ZkMacOS/wiki/Reporting-Bugs) | [Update the engine version](https://github.com/smallketchup82/ZkMacOS/wiki/Development-Engine-Updates) |
+If the launcher says your version isn't compatible, check for a newer release. If you're already on the latest one, see [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Issues) or [get help](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Getting-Help).
+
+- **Players:** [Change your settings](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Configuration), [troubleshoot a problem](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Troubleshooting), or [report a bug](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Reporting-Bugs).
+- **Developers:** Start with the wiki's [development setup](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Development-Setup) and [contribution guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Contributing). The wiki covers building, testing, and how the port works.
 
 ## Privacy
 
-The launcher and macOS game port share the same reporting settings. **Automatic
-crash reporting is enabled by default in release builds. Automatic error
-reporting is off by default.** Telemetry is used **only to fix bugs and crashes**.
+**Automatic crash reports are on by default in released builds. Automatic error reports are off.** Reports are only used to fix bugs and crashes. The launcher and game share these settings.
 
-You can customize reporting and optional attachments in **Settings → Telemetry**,
-or fully disable it with **Completely disable telemetry**. Quit Zero-K before
-changing the master switch.
-Local development builds never upload to Sentry. See the
-[Telemetry guide](https://github.com/smallketchup82/ZkMacOS/wiki/Telemetry) for
-collected data, attachment choices, and privacy details.
+Go to **Settings → Telemetry** in the launcher to choose what to send, manage optional attachments, or turn reporting off entirely. To turn it all off, quit the game and use **Completely disable telemetry**. Restart the app for that switch to take effect. Local development builds don't send reports to Sentry. The [telemetry guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Telemetry) explains what's collected.
 
 ## AI disclosure
 
-ZkMacOS's macOS port changes, build tooling, and documentation were developed
-with substantial AI assistance using **OpenAI Codex**. AI-assisted code is not a
-guarantee of correctness. Local tests and manual playtesting have been done,
-but the port has not been thoroughly validated across hardware, long games,
-and multiplayer conditions. The warning at the top applies to every build.
+OpenAI Codex was used extensively to help write this port's code, build tools, and documentation. The port has been tested locally and playtested by hand, but it hasn't been tested thoroughly across different Macs, long sessions, or multiplayer games.
 
-This disclosure concerns this port's changes; it does not attribute the
-upstream Zero-K projects or their contributors' work to AI.
+This disclosure is about ZkMacOS. It doesn't describe how the upstream Zero-K projects were made.
 
 ## Licensing and third-party projects
 
-Unless a file states otherwise, all original ZkMacOS source code, scripts,
-documentation, configuration defaults, and artwork are licensed under the
-[GNU General Public License, version 2 or any later version](LICENSE)
-(`GPL-2.0-or-later`), following Zero-K's GPL v2 licensing.
+Unless a file says otherwise, original ZkMacOS code, scripts, documentation, configuration defaults, and artwork are licensed under the [GNU General Public License, version 2 or later](LICENSE) (`GPL-2.0-or-later`).
 
-Upstream projects, libraries, assets, and ported files retain their own
-copyrights and licenses. This includes the infrastructure launcher's GPL v3
-license and the separate licenses of bundled dependencies; this grant does
-not relicense third-party work. See
-[third-party notices](THIRD_PARTY.md) and [licensing/credits](https://github.com/smallketchup82/ZkMacOS/wiki/Licensing-and-Credits). The app also carries notices under
-`Zero-K.app/Contents/Resources/licenses/` and records native dependencies and
-source revisions under `Contents/Resources/`.
+Upstream projects and bundled components keep their own copyrights and licenses, including the upstream launcher's GPL v3 license. See the [third-party notices](THIRD_PARTY.md) and [licensing and credits](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Licensing-and-Credits). The app also includes notices under `Zero-K.app/Contents/Resources/licenses/` and records bundled dependencies and source revisions in `Contents/Resources/`.
