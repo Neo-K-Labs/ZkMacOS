@@ -32,6 +32,8 @@ stage = Path(tempfile.mkdtemp(prefix='.app-stage-', dir=dist)) / 'Zero-K.app'
 contents = stage / 'Contents'
 resources = contents / 'Resources'
 frameworks = contents / 'Frameworks'
+spring = contents / 'Helpers/Spring.app/Contents'
+spring_frameworks = spring / 'Frameworks'
 mesa = Path(os.environ.get('MESA_PREFIX', root / 'build/mesa'))
 engine_source = root / 'external/recoil'
 chobby = root / 'external/chobby'
@@ -57,7 +59,7 @@ copy(root / 'app/defaults', resources / 'defaults')
 copy(root / 'app/fontconfig.conf', resources / 'fontconfig.conf')
 
 # Public AI profiles come from Chobby, not from a developer's writable directory.
-native_roots = [(engine_build / 'spring', contents / 'MacOS/spring')]
+native_roots = [(engine_build / 'spring', spring / 'MacOS/spring')]
 interface = resources / 'data/AI/Interfaces/C/0.1'
 copy(engine_source / 'AI/Interfaces/C/data/InterfaceInfo.lua', interface / 'InterfaceInfo.lua')
 native_roots.append((engine_build / 'AI/Interfaces/C/data/libAIInterface.dylib', interface / 'libAIInterface.dylib'))
@@ -74,15 +76,14 @@ for difficulty in ('Beginner', 'Novice', 'Easy', 'Hard', 'Brutal', 'Normal'):
     copy(source, target)
     native_roots.append((engine_build / 'AI/Skirmish/CircuitAI/data/libSkirmishAI.dylib', target / 'libSkirmishAI.dylib'))
 
-mesa_lib = frameworks
+# libEGL pulls in its matching libgallium through dependency discovery.
 for name in ('libEGL.1.dylib', 'libvulkan_kosmickrisp.dylib'):
-    native_roots.append((mesa / 'lib' / name, mesa_lib / name))
-for file in (mesa / 'lib').glob('libgallium-*.dylib'):
-    native_roots.append((file, mesa_lib / file.name))
-native_roots += [(Path('/opt/homebrew/opt/sdl3/lib/libSDL3.dylib'), frameworks / 'libSDL3.dylib'),
-                 (Path('/opt/homebrew/opt/vulkan-loader/lib/libvulkan.1.dylib'), frameworks / 'libvulkan.1.dylib')]
-native_files = libraries.bundle(native_roots, frameworks, 'arm64')
-icd = resources / 'kosmickrisp_mesa_icd.aarch64.json'
+    native_roots.append((mesa / 'lib' / name, spring_frameworks / name))
+native_roots += [(Path('/opt/homebrew/opt/sdl3/lib/libSDL3.dylib'), spring_frameworks / 'libSDL3.dylib'),
+                 (Path('/opt/homebrew/opt/vulkan-loader/lib/libvulkan.1.dylib'), spring_frameworks / 'libvulkan.1.dylib')]
+native_files = libraries.bundle(native_roots, spring_frameworks, 'arm64')
+(spring / 'Resources').mkdir()
+icd = spring / 'Resources' / 'kosmickrisp_mesa_icd.aarch64.json'
 icd.write_text(json.dumps({'file_format_version': '1.0.0', 'ICD': {'library_path': '../Frameworks/libvulkan_kosmickrisp.dylib', 'api_version': '1.3.0'}}, indent=2) + '\n')
 
 helper_roots = []
@@ -120,10 +121,17 @@ info = {'CFBundleExecutable': 'Zero-K', 'CFBundleIdentifier': 'org.zerok.macos',
         'CFBundleDisplayName': 'Zero-K', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': version,
         'CFBundleVersion': os.environ.get('ZKMACOS_BUILD_NUMBER', '1'),
         'LSMinimumSystemVersion': '26.0', 'NSHighResolutionCapable': True,
-        'LSApplicationCategoryType': 'public.app-category.strategy-games', 'LSSupportsGameMode': True,
         'NSPrefersDisplaySafeAreaCompatibilityMode': False,
         'LSArchitecturePriority': ['arm64'],
         'NSHumanReadableCopyright': 'Zero-K contributors; see Resources/licenses'}
+# Only Spring should start a gaming session. Sign it before hashing native files.
+spring_info = {**info, 'CFBundleIdentifier': 'org.zerok.macos.spring', 'CFBundleExecutable': 'spring',
+               'CFBundleName': 'Zero-K Game', 'CFBundleDisplayName': 'Zero-K Game',
+               'CFBundleIconFile': 'Zero-K.icns', 'LSApplicationCategoryType': 'public.app-category.strategy-games',
+               'LSSupportsGameMode': True}
+copy(resources / 'Zero-K.icns', spring / 'Resources/Zero-K.icns')
+(spring / 'Info.plist').write_bytes(plistlib.dumps(spring_info))
+subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(spring.parent)], check=True)
 info.update(plistlib.loads(asset_info.read_bytes()))
 info['CFBundleIconFile'] = 'Zero-K.icns'
 if public_key:

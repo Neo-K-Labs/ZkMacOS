@@ -227,19 +227,19 @@ struct UpdateChecks {
         checkBuildIdentity()
         checkShortcut()
         let bundle = URL(fileURLWithPath: "/Applications/Zero-K.app")
-        for command in ["/Applications/Zero-K.app/Contents/MacOS/spring",
+        for command in ["/Applications/Zero-K.app/Contents/Helpers/Spring.app/Contents/MacOS/spring",
                         "/Applications/Zero-K.app/Contents/Resources/client/Zero-K-Helper"] {
             precondition(GameFiles.gameProcessIDs(processes: "  42 " + command + "\n", bundle: bundle) == [42])
         }
         for command in ["/Applications/Zero-K.app/Contents/MacOS/Zero-K",
                         "/Applications/Zero-K.app/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate",
-                        "/Applications/Other.app/Contents/MacOS/spring",
-                        "/Applications/Zero-K.app/Contents/MacOS/spring-other", ""] {
+                        "/Applications/Other.app/Contents/Helpers/Spring.app/Contents/MacOS/spring",
+                        "/Applications/Zero-K.app/Contents/Helpers/Spring.app/Contents/MacOS/spring-other", ""] {
             precondition(GameFiles.gameProcessIDs(processes: "42 " + command, bundle: bundle).isEmpty)
         }
         let moved = URL(fileURLWithPath: "/tmp/Renamed Game.app")
         precondition(GameFiles.gameProcessIDs(
-            processes: "42 /tmp/Renamed Game.app/Contents/MacOS/spring\n", bundle: moved) == [42])
+            processes: "42 /tmp/Renamed Game.app/Contents/Helpers/Spring.app/Contents/MacOS/spring\n", bundle: moved) == [42])
 
         Task { @MainActor in
             do {
@@ -262,7 +262,7 @@ struct UpdateChecks {
         let temporary = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let app = temporary.appendingPathComponent("Fixture.app")
         let contents = app.appendingPathComponent("Contents")
-        let engine = contents.appendingPathComponent("MacOS/spring")
+        let engine = contents.appendingPathComponent("Helpers/Spring.app/Contents/MacOS/spring")
         let helper = contents.appendingPathComponent("Resources/client/Zero-K-Helper")
         let data = temporary.appendingPathComponent("data")
         defer { try? files.removeItem(at: temporary) }

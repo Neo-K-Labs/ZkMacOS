@@ -171,7 +171,7 @@ nonisolated final class CrashReporting: @unchecked Sendable {
               let fault = report["faultingThread"] as? Int, threads.indices.contains(fault),
               let frames = threads[fault]["frames"] as? [[String: Any]] else { return nil }
         let contents = bundle.resolvingSymlinksInPath().appendingPathComponent("Contents").path + "/"
-        guard path == contents + "MacOS/spring" || path == contents + "MacOS/Zero-K" else { return nil }
+        guard path == contents + GameFiles.enginePath || path == contents + "MacOS/Zero-K" else { return nil }
         // The first non-system frame must implicate our launcher, macOS bridge,
         // or bundled translation stack. A Mac frame farther down is not evidence.
         let candidate = frames.prefix(12).first { frame in

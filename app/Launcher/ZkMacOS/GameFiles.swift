@@ -4,6 +4,8 @@ import Darwin
 import Foundation
 
 struct GameFiles {
+    static let enginePath = "Helpers/Spring.app/Contents/MacOS/spring"
+
     let bundle: Bundle
     let resources: URL
     let engine: URL
@@ -12,7 +14,7 @@ struct GameFiles {
     init(bundle: Bundle, defaultData: URL? = nil) {
         self.bundle = bundle
         resources = bundle.bundleURL.appendingPathComponent("Contents/Resources")
-        engine = bundle.bundleURL.appendingPathComponent("Contents/MacOS/spring")
+        engine = bundle.bundleURL.appendingPathComponent("Contents/" + Self.enginePath)
         data = ProcessInfo.processInfo.environment["ZKMACOS_DATA_DIR"].map { URL(fileURLWithPath: $0) }
             ?? defaultData
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -529,7 +531,7 @@ struct GameFiles {
             guard fields.count == 2, let pid = pid_t(fields[0]), pid > 0 else { continue }
             let command = fields[1].trimmingCharacters(in: .whitespaces)
             guard isGameCommand(command, contents: contents) else { continue }
-            if command == contents + "/MacOS/spring" {
+            if command == contents + "/" + enginePath {
                 engines.append(pid)
             } else {
                 clients.append(pid)
@@ -540,6 +542,6 @@ struct GameFiles {
     }
 
     private static func isGameCommand(_ command: String, contents: String) -> Bool {
-        command == contents + "/MacOS/spring" || command.hasPrefix(contents + "/Resources/client/")
+        command == contents + "/" + enginePath || command.hasPrefix(contents + "/Resources/client/")
     }
 }

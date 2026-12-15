@@ -29,9 +29,9 @@ final class ReportTransport: URLProtocol {
 struct CrashReportChecks {
     static func run() {
         let bundle = URL(fileURLWithPath: "/Applications/Zero-K.app")
-        let engine = bundle.appendingPathComponent("Contents/MacOS/spring").path
+        let engine = bundle.appendingPathComponent("Contents/Helpers/Spring.app/Contents/MacOS/spring").path
         let system = "/usr/lib/system/libsystem_kernel.dylib"
-        let mesa = bundle.appendingPathComponent("Contents/Frameworks/libgallium-26.3.dylib").path
+        let mesa = bundle.appendingPathComponent("Contents/Helpers/Spring.app/Contents/Frameworks/libgallium-26.3.dylib").path
         func report(path: String = engine, symbol: String = "MacEGLBridge::SwapBuffers()", image: String = engine, firstImage: Int = 1) -> Data {
             let images: [[String: Any]] = [
                 ["path": system, "base": 100, "size": 1000, "uuid": UUID().uuidString],

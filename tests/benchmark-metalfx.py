@@ -158,7 +158,7 @@ summary = {'hardware': {key: subprocess.check_output(['sysctl', '-n', key], text
            'scene': args.label if args.replay else 'Fairyland 1.31, static skirmish, fixed TA camera',
            'replay': {'path': str(args.replay.resolve()), 'sha256': hashlib.sha256(args.replay.read_bytes()).hexdigest(),
                       'seek_seconds': args.replay_start} if args.replay else None,
-           'engine_sha256': hashlib.sha256((app / 'Contents/MacOS/spring').read_bytes()).hexdigest(),
+           'engine_sha256': hashlib.sha256((app / 'Contents/Helpers/Spring.app/Contents/MacOS/spring').read_bytes()).hexdigest(),
            'runs': runs, 'cases': []}
 for name, mode, metalfx, sharing in cases:
     selected = [run for run in runs if run['case'] == name]

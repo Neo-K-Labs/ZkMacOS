@@ -26,10 +26,21 @@ resources = app / 'Contents/Resources'
 for name in ('Assets.car', 'Zero-K.icns'):
     if not (resources / name).is_file():
         errors.append('Missing graphical launcher resource: ' + name)
-if info.get('LSApplicationCategoryType') != 'public.app-category.strategy-games':
+if 'LSApplicationCategoryType' in info or 'LSSupportsGameMode' in info:
+    errors.append('Launcher must not be classified as a game')
+spring = app / 'Contents/Helpers/Spring.app/Contents'
+spring_info = plistlib.loads((spring / 'Info.plist').read_bytes())
+if spring_info.get('CFBundleIdentifier') != 'org.zerok.macos.spring' or spring_info.get('CFBundleExecutable') != 'spring':
+    errors.append('Invalid Spring bundle identity')
+if spring_info.get('LSApplicationCategoryType') != 'public.app-category.strategy-games':
     errors.append('Missing strategy game application category')
-if info.get('LSSupportsGameMode') is not True:
+if spring_info.get('LSSupportsGameMode') is not True:
     errors.append('Game Mode support must be enabled')
+# The renderer locates these dynamically relative to the Spring executable.
+for name in ('Frameworks/libEGL.1.dylib', 'Frameworks/libvulkan_kosmickrisp.dylib',
+             'Resources/kosmickrisp_mesa_icd.aarch64.json'):
+    if not (spring / name).is_file():
+        errors.append('Missing Spring graphics dependency: ' + name)
 for file in app.rglob('*'):
     relative = str(file.relative_to(app))
     if file.is_symlink() and not file.resolve().is_relative_to(app):
@@ -88,7 +99,7 @@ if 'SUPublicEDKey' in info:
             errors.append('Missing Sparkle security setting: ' + key)
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
 expected_version = json.loads((Path(__file__).resolve().parents[1] / 'sources.lock.json').read_text())['recoil']['engine_version']
-engine_version = subprocess.check_output([str(app / 'Contents/MacOS/spring'), '--sync-version'], text=True).strip()
+engine_version = subprocess.check_output([str(spring / 'MacOS/spring'), '--sync-version'], text=True).strip()
 if engine_version != expected_version:
     errors.append(f'Engine version mismatch: expected {expected_version}, got {engine_version}')
 report = {'application': app.name, 'native_binaries': len(binaries), 'all_arm64': not errors, 'errors': errors}
