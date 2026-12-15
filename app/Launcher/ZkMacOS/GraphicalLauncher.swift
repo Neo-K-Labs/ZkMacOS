@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import IOKit.ps
+import Network
 import SwiftUI
 #if ZKMACOS_PACKAGED
 import Sparkle
@@ -38,7 +39,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     static let discordPromptSeenKey = "hasSeenDiscordSupportPrompt"
 
     enum Compatibility: Equatable {
-        case idle, checking, ready, bypassed
+        case idle, checking, ready, bypassed, unverified
         case outdated([String])
         case unavailable(String)
     }
@@ -90,6 +91,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     private var handledStartup = false
     private var compatibilityGeneration = 0
     private var lastCompatibleCheck: ContinuousClock.Instant?
+    private let network = NWPathMonitor()
     private var acknowledgedStartupNotices = false
     private var showedAnnouncementOverrideWarning = false
     private var gameTimer: Timer?
@@ -145,7 +147,14 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         #endif
     }
 
-    var canPlay: Bool { compatibility == .ready || compatibility == .bypassed }
+    var offlineOnly: Bool {
+        switch compatibility {
+        case .unverified, .outdated: true
+        default: false
+        }
+    }
+
+    var canPlay: Bool { offlineOnly || compatibility == .ready || compatibility == .bypassed }
     var checksEnabled: Bool { ZeroKCompatibility.checksEnabled(skippingNextLaunch: skipNextLaunch) }
     var canChangeBypass: Bool {
         ZeroKCompatibility.environmentOverride == nil && ZeroKCompatibility.checksEnabled
@@ -192,6 +201,16 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     func applicationDidFinishLaunching(_ notification: Notification) {
         umask(0o077)
         refreshGameState()
+        network.pathUpdateHandler = { [weak self] path in
+            guard path.status == .unsatisfied else { return }
+            Task { @MainActor in
+                guard let self, self.compatibility == .ready else { return }
+                self.lastCompatibleCheck = nil
+                self.compatibility = .unverified
+                self.setRecoverySchedule(active: true)
+            }
+        }
+        network.start(queue: .main)
         if let game {
             DistributedNotificationCenter.default().addObserver(
                 self, selector: #selector(displaySettingApplied),
@@ -325,10 +344,10 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         preferences.set(match.1 == "true", forKey: key)
     }
 
-    func launchGame() async {
+    func launchGame(offline: Bool = false) async {
         launchError = nil
         do {
-            if try await play(), gameRunning, !enabled(.keepLauncherOpen) { closeLauncherWindow = true }
+            if try await play(offline: offline), gameRunning, !enabled(.keepLauncherOpen) { closeLauncherWindow = true }
         } catch {
             recordLauncherError(.startGame)
             launchError = error.localizedDescription
@@ -385,7 +404,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             return mismatches.isEmpty
         } catch {
             guard generation == compatibilityGeneration else { return false }
-            compatibility = .unavailable("Couldn’t verify the current engine and game versions with the Zero-K lobby. Try again.")
+            compatibility = .unverified
             setRecoverySchedule(active: true)
             return false
         }
@@ -413,7 +432,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         }
     }
 
-    func play() async throws -> Bool {
+    func play(offline: Bool = false) async throws -> Bool {
         guard startupUpdateMessage == nil, !launching, !installingUpdate, pendingInstall == nil,
               compatibility != .checking else { return false }
         refreshGameState()
@@ -424,7 +443,9 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             launching = false
             refreshGameState()
         }
-        if lastCompatibleCheck.map({ $0.duration(to: .now) < .seconds(30) }) != true {
+        if offline {
+            guard canPlay else { return false }
+        } else if lastCompatibleCheck.map({ $0.duration(to: .now) < .seconds(30) }) != true {
             guard await checkCompatibility() else { return false }
         }
         guard let game, !installingUpdate else { return false }
@@ -437,16 +458,20 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         try game.clearStreamedMaps()
         if isOnBattery() { showBatteryWarning() }
 
-        let steamLogin = enabled(.steamLogin)
+        let steamLogin = !offline && enabled(.steamLogin)
         let steam = steamLogin && enabled(.startSteam) ? await startSteamIfNeeded() : nil
         guard !installingUpdate else {
             closeSteamIfRequested(steam)
             return false
         }
         var launchEnvironment = [
+            "ZEROK_OFFLINE": offline ? "1" : "0",
             "ZEROK_STEAM_LOGIN": steamLogin ? "1" : "0",
             "ZEROK_WAIT_FOR_STEAM": steam == nil ? "0" : "1"
         ]
+        if offline, let baseline = try? ZeroKCompatibility.Baseline.load(from: game.resources) {
+            launchEnvironment["ZEROK_SUPPORTED_GAME"] = baseline.chobby.supportedGameVersion
+        }
 
         #if ZKMACOS_PACKAGED
         if updatesAvailable {
@@ -459,7 +484,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             let (child, output) = try game.makeProcess(engineOnly: false, extraEnvironment: launchEnvironment)
             try game.start(child, output: output, engineOnly: false)
             // Keep the warning visible for the game that actually skipped checks.
-            skipNextLaunch = false
+            if !offline { skipNextLaunch = false }
             process = child
             startedSteam = steam
         } catch {

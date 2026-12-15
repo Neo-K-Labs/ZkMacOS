@@ -17,7 +17,7 @@ struct ContentView: View {
 
     private var launcherContent: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 24) {
+            HStack(spacing: 18) {
                 eclipseArtwork
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -40,11 +40,14 @@ struct ContentView: View {
                             .tint(.red)
                             .help("Force quit Zero-K")
                         } else {
+                            let offline = launcher.offlineOnly
                             Button {
-                                Task { await launcher.launchGame() }
+                                Task { await launcher.launchGame(offline: offline) }
                             } label: {
-                                Label(launcher.launching ? "Opening…" : "Play", systemImage: "play.fill")
+                                Label(launcher.launching ? "Opening…" : (offline ? "Play Offline" : "Play"), systemImage: "play.fill")
                                     .fontWeight(.semibold)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
                                     .foregroundStyle(Color(red: 0.19, green: 0.13, blue: 0.04))
                                     .frame(minWidth: 88)
                             }
@@ -52,6 +55,15 @@ struct ContentView: View {
                             .buttonBorderShape(.capsule)
                             .tint(Color(red: 1, green: 0.80, blue: 0.44))
                             .keyboardShortcut(.defaultAction)
+                            .overlay {
+                                if !offline && launcher.canPlay && !launcher.launching && !launcher.installingUpdate {
+                                    PlayMenu(launcher: launcher)
+                                }
+                            }
+                            .help(offline ? "Play without signing in" : "Right-click or hold to play offline")
+                            .accessibilityAction(named: "Play Offline") {
+                                Task { await launcher.launchGame(offline: true) }
+                            }
                             .disabled(launcher.launching || launcher.installingUpdate || !launcher.canPlay)
                         }
 
@@ -138,11 +150,17 @@ struct ContentView: View {
                 .foregroundStyle(.orange)
         case .ready:
             EmptyView()
+        case .unverified:
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Couldn’t verify Zero-K versions with the lobby. You can play campaign and skirmish offline. Missing files require internet access.")
+                    .foregroundStyle(.secondary)
+                recheckVersionsButton
+            }
         case .outdated(let components):
             VStack(alignment: .leading, spacing: 8) {
-                Text("Update ZkMacOS to play")
+                Text("Update ZkMacOS for multiplayer")
                     .fontWeight(.semibold)
-                Text("This build doesn’t match the current Zero-K \(components.joined(separator: ", ")) requirements. Check for updates in Settings or ask for help on Discord.")
+                Text("This build doesn’t match the current Zero-K \(components.joined(separator: ", ")) requirements. Play campaign or skirmish offline, or check for updates in Settings.")
                     .foregroundStyle(.secondary)
                 HStack {
                     if let invite = URL(string: GraphicalLauncher.discordInvite) {
@@ -199,6 +217,50 @@ struct ContentView: View {
                 .frame(width: 130, height: 130)
         }
         .accessibilityHidden(true)
+    }
+}
+
+// Track the press in one place so releasing a held click cannot also activate Play.
+private struct PlayMenu: NSViewRepresentable {
+    let launcher: GraphicalLauncher
+
+    func makeNSView(context: Context) -> PressView { PressView() }
+    func updateNSView(_ view: PressView, context: Context) { view.launcher = launcher }
+
+    final class PressView: NSView {
+        weak var launcher: GraphicalLauncher?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            if event.modifierFlags.contains(.control) {
+                rightMouseDown(with: event)
+                return
+            }
+            guard let window else { return }
+            let deadline = Date(timeIntervalSinceNow: 0.5)
+            while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged],
+                                               until: deadline, inMode: .eventTracking, dequeue: true) {
+                guard bounds.contains(convert(next.locationInWindow, from: nil)) else { return }
+                if next.type == .leftMouseUp {
+                    guard let launcher, !launcher.offlineOnly else { return }
+                    Task { await launcher.launchGame() }
+                    return
+                }
+            }
+            rightMouseDown(with: event)
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Play Offline", action: #selector(playOffline), keyEquivalent: "").target = self
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+        }
+
+        @objc private func playOffline() {
+            guard let launcher else { return }
+            Task { await launcher.launchGame(offline: true) }
+        }
     }
 }
 

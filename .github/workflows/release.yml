@@ -118,6 +118,7 @@ jobs:
       - name: Run settings and release checks
         run: |
           luajit tests/check-settings.lua
+          luajit tests/check-offline.lua
           luajit tests/check-display-sync.lua
           luajit tests/check-display-link-settings.lua
           luajit tests/check-trackpad-settings.lua

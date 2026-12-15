@@ -42,7 +42,15 @@ Some options may be missing from older releases. Optional graphics settings don'
 2. Open the download, drag **Zero-K** into **Applications**, and open it from there. macOS may block it because the app isn't notarized. The [installation guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Installation) shows how to approve a copy you trust, and also covers Homebrew if you prefer it.
 3. Click **Play** in the launcher. In the Zero-K lobby, sign in or choose offline play. The lobby downloads the game and maps as you need them, so you'll need internet access for the first setup.
 
-If the launcher says your version isn't compatible, check for a newer release. If you're already on the latest one, see [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Issues) or [get help](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Getting-Help).
+### Playing offline
+
+If the launcher can't reach the lobby or your build is out of date, click **Play Offline**. You can also right-click or hold **Play** and choose **Play Offline** at any time. This skips Steam and disables account sign-in and multiplayer for that session. To go online again, quit the game, click **Check Again** if needed, and launch with **Play**. If your build is incompatible, check for a newer release in Settings.
+
+Campaign and AI skirmish work without internet when the game and maps are already installed. Download the maps you want before disconnecting and leave **Stream Maps** off to keep them. If you still have internet, the usual game and map downloads work without a lobby account.
+
+In **Replays**, choose **Browse ZkLib** to download a replay in your browser. Choose **Open Replay…** to import a local `.sdfz` and start playback. The replay must match the bundled engine. Missing game or map files require internet access.
+
+For help, see [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Issues) or [get help](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Getting-Help).
 
 - **Players:** [Change your settings](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Configuration), [troubleshoot a problem](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Troubleshooting), or [report a bug](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Reporting-Bugs).
 - **Developers:** Start with the wiki's [development setup](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Development-Setup) and [contribution guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Contributing). The wiki covers building, testing, and how the port works.

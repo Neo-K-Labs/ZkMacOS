@@ -192,7 +192,7 @@ struct UpdateChecks {
         for _ in 0..<50 where model.compatibility != .outdated(["engine"]) {
             try await Task.sleep(for: .milliseconds(20))
         }
-        precondition(!model.canPlay && model.usesRecoverySchedule)
+        precondition(model.canPlay && model.offlineOnly && model.usesRecoverySchedule)
         model.setSkipNextLaunch(true)
         precondition(model.canPlay && !model.usesRecoverySchedule)
         let before = await feed.checks
@@ -202,7 +202,7 @@ struct UpdateChecks {
         for _ in 0..<60 where model.gameRunning || model.compatibility != .outdated(["engine"]) {
             try await Task.sleep(for: .milliseconds(100))
         }
-        precondition(!model.gameRunning && !model.canPlay && model.compatibility == .outdated(["engine"]))
+        precondition(!model.gameRunning && model.canPlay && model.offlineOnly && model.compatibility == .outdated(["engine"]))
         let blocked = try await model.play()
         precondition(!blocked)
 
@@ -283,7 +283,7 @@ struct UpdateChecks {
         try Data("VSync = 1\nMacAnnounceMarker = 0\n".utf8).write(to: data.appendingPathComponent("springsettings.cfg"))
 
         let engineScript = "#!/bin/sh\nprintf '%s\\n' \"$*\"\nsleep 2\n"
-        let helperScript = "#!/bin/sh\nprintf '%s\\n' \"$SteamAppId:$ZEROK_ENGINE_PATH\" \"$ZEROK_STEAM_LOGIN:$ZEROK_WAIT_FOR_STEAM\"\nsleep 2\n"
+        let helperScript = "#!/bin/sh\nprintf '%s\\n' \"$SteamAppId:$ZEROK_ENGINE_PATH\" \"$ZEROK_STEAM_LOGIN:$ZEROK_WAIT_FOR_STEAM\" \"offline=$ZEROK_OFFLINE:$ZEROK_SUPPORTED_GAME:$ZEROK_FAST_CDN\"\nsleep 2\n"
         for (url, script) in [(engine, engineScript), (helper, helperScript)] {
             try Data(script.utf8).write(to: url)
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
@@ -308,6 +308,7 @@ struct UpdateChecks {
         let (optedOutProcess, optedOutLog) = try gameFiles.makeProcess(engineOnly: false)
         try optedOutLog.close()
         precondition(optedOutProcess.environment?["ZEROK_FAST_CDN"] == "0")
+        try gameFiles.setGameSetting(.fastCDN, value: 1)
         try files.removeItem(at: data.appendingPathComponent("log/launcher.log"))
         let manifest = """
         zkmenu:git:chobby,hash,,Chobby v1.14
@@ -361,13 +362,13 @@ struct UpdateChecks {
         await feed.updateEngine()
         let blocked = await gate.checkCompatibility()
         precondition(!blocked && !gate.gameRunning && gate.compatibility == .outdated(["engine"]))
-        precondition(gate.usesRecoverySchedule)
+        precondition(gate.usesRecoverySchedule && gate.offlineOnly && gate.canPlay)
         let checksAfterRetry = await feed.checks
         precondition(checksAfterRetry == 2)
         precondition(!files.fileExists(atPath: data.appendingPathComponent("log/launcher.log").path))
         await feed.restoreEngine()
         let recovered = await gate.checkCompatibility()
-        precondition(recovered && !gate.usesRecoverySchedule)
+        precondition(recovered && !gate.usesRecoverySchedule && !gate.offlineOnly)
 
         let alternate = GraphicalLauncher(fetchRequirements: { _ in
             .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.15", chobbyIsCurrent: false)
@@ -378,7 +379,37 @@ struct UpdateChecks {
         let unavailableAllowed = await unavailable.checkCompatibility()
         precondition(!unavailableAllowed)
         precondition(unavailable.usesRecoverySchedule)
-        guard case .unavailable = unavailable.compatibility else { preconditionFailure("Expected unavailable state") }
+        precondition(unavailable.compatibility == .unverified && unavailable.canPlay && unavailable.offlineOnly)
+
+        let offlinePreferences = UserDefaults(suiteName: suite + ".offline")!
+        defer { offlinePreferences.removePersistentDomain(forName: suite + ".offline") }
+        offlinePreferences.set(true, forKey: GraphicalLauncher.discordPromptSeenKey)
+        offlinePreferences.set(true, forKey: GraphicalLauncher.Preference.startOnLaunch.rawValue)
+        offlinePreferences.set(true, forKey: GraphicalLauncher.Preference.steamLogin.rawValue)
+        offlinePreferences.set(true, forKey: GraphicalLauncher.Preference.startSteam.rawValue)
+        let offlineFeed = VersionFeed()
+        await offlineFeed.updateEngine()
+        let offlineLauncher = GraphicalLauncher(fetchRequirements: { _ in await offlineFeed.requirements() },
+                                                 preferences: offlinePreferences, isOnBattery: { false })
+        await offlineLauncher.handleStartup()
+        precondition(offlineLauncher.offlineOnly && !offlineLauncher.gameRunning && !offlineLauncher.closeLauncherWindow)
+        let offlineLog = data.appendingPathComponent("log/launcher.log")
+        for automaticFallback in [true, false] {
+            if !automaticFallback {
+                await offlineFeed.restoreEngine()
+                await offlineLauncher.checkCompatibility()
+                precondition(!offlineLauncher.offlineOnly)
+            }
+            let checks = await offlineFeed.checks
+            let started = try await offlineLauncher.play(offline: true)
+            let afterLaunch = await offlineFeed.checks
+            precondition(started && offlineLauncher.gameRunning && checks == afterLaunch)
+            for _ in 0..<60 where offlineLauncher.gameRunning { try await Task.sleep(for: .milliseconds(100)) }
+            let output = try String(contentsOf: offlineLog, encoding: .utf8)
+            precondition(output.contains("0:0\noffline=1:Zero-K v1.14.10:1"))
+            precondition(offlinePreferences.bool(forKey: GraphicalLauncher.Preference.steamLogin.rawValue))
+            precondition(offlinePreferences.bool(forKey: GraphicalLauncher.Preference.startSteam.rawValue))
+        }
 
         let compatible: @Sendable (String) async throws -> ZeroKCompatibility.Requirements = { _ in
             .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.14.10", chobbyIsCurrent: true)
@@ -551,7 +582,7 @@ struct UpdateChecks {
         precondition(launcher.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
         let log = data.appendingPathComponent("log/launcher.log")
         let helperLog = try String(contentsOf: log, encoding: .utf8)
-        precondition(helperLog.contains("334920:" + engine.path) && helperLog.contains("1:0"))
+        precondition(helperLog.contains("334920:" + engine.path) && helperLog.contains("1:0\noffline=0:"))
 
         preferences.set(true, forKey: GraphicalLauncher.Preference.startOnLaunch.rawValue)
         preferences.set(false, forKey: GraphicalLauncher.Preference.keepLauncherOpen.rawValue)

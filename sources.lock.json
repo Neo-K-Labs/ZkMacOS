@@ -1,7 +1,7 @@
 {
   "recoil": {
     "url": "https://github.com/Neo-K-Labs/RecoilEngine.git",
-    "revision": "2cb8ede76410767181cd5d1127a91ccabc8aea08",
+    "revision": "c17863ed1ece5ab3dac81a7e05565a4e2d3e363e",
     "engine_version": "2026.11.08",
     "upstream_base": "5d49e1a83fe72a4f52e5923cd3d9c5e5b7118ad6",
     "branch": "macos/2026.11.08",
@@ -9,7 +9,7 @@
   },
   "chobby": {
     "url": "https://github.com/Neo-K-Labs/Chobby.git",
-    "revision": "127701922ad31bd77393d0b3baabb390c3241c48",
+    "revision": "ad290480aac03e1b727aa3d0993b1640f8e47de0",
     "branch": "macos-port",
     "upstream_base": "4a75537ec4a2cc256c57d3a30f4adefecd429400",
     "supported_game_version": "Zero-K v1.14.12.5"

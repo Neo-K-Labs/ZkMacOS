@@ -10,6 +10,7 @@ import time
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
+parser.add_argument('--dev', action='store_true', help='Test the development bundle built with --dev')
 resource = parser.add_mutually_exclusive_group()
 resource.add_argument('--map', default='The Halite Maze v1.3')
 resource.add_argument('--game', help='Rapid game tag or internal name, e.g. zk:stable')
@@ -17,7 +18,7 @@ parser.add_argument('--require-mirror', action='store_true', help='Require a fre
 parser.add_argument('--seconds', type=int, default=120)
 args = parser.parse_args()
 kind, name, folder = ('RAPID', args.game, 'games') if args.game else ('MAP', args.map, 'maps')
-app = root / 'dist/Zero-K.app/Contents'
+app = root / ('build/launcher-dev' if args.dev else 'dist') / 'Zero-K.app/Contents'
 data = root / '.local/download-test'
 os.umask(0o077)
 data.mkdir(parents=True, exist_ok=True)
@@ -29,7 +30,7 @@ engine.chmod(0o700)
 environment = os.environ.copy()
 environment.update(ZEROK_DATA_DIR=str(data), ZEROK_ENGINE_PATH=str(engine),
                    ZEROK_RESOURCE_DIR=str(app / 'Resources/data'), ZEROK_CHOBBY_NAME='Chobby macos-source',
-                   ZEROK_STEAM_LOGIN='0')
+                   ZEROK_OFFLINE='1', ZEROK_STEAM_LOGIN='0', ZEROK_WAIT_FOR_STEAM='0')
 if args.game or args.require_mirror:
     environment['ZEROK_FAST_CDN'] = '1'
 port_file = data / 'chobby_wrapper_port.txt'
