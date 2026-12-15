@@ -13,7 +13,7 @@ struct GeneralSettingsView: View {
         Form {
             Section("Launcher") {
                 Toggle("Automatically start Zero-K on launch", isOn: $startOnLaunch)
-                Toggle("Close launcher after starting Zero-K", isOn: Binding(
+                Toggle("Hide launcher after starting Zero-K", isOn: Binding(
                     get: { !keepLauncherOpen },
                     set: { keepLauncherOpen = !$0 }
                 ))
