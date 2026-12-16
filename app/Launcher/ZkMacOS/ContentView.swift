@@ -12,6 +12,7 @@ struct ContentView: View {
                 .frame(width: 300, height: 110)
         } else {
             launcherContent
+                .overlay { Snowfall() }
         }
     }
 
@@ -267,4 +268,44 @@ private struct PlayMenu: NSViewRepresentable {
 #Preview {
     ContentView()
         .environmentObject(GraphicalLauncher())
+}
+
+private struct Snowfall: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+
+    private struct Flake {
+        let x = CGFloat.random(in: 0...1)
+        let y = CGFloat.random(in: 0...1)
+        let depth = CGFloat.random(in: 0...1)
+        let phase = CGFloat.random(in: 0...(2 * .pi))
+    }
+
+    private static let flakes = (0..<200).map { _ in Flake() }
+
+    var body: some View {
+        if !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+                Canvas { context, size in
+                    let time = timeline.date.timeIntervalSinceReferenceDate
+                    let count = Int(size.width * size.height / 2400)
+                    let color: Color = colorScheme == .dark ? .white : Color(red: 0.45, green: 0.65, blue: 0.82)
+
+                    for flake in Self.flakes.prefix(count) {
+                        let radius = 0.7 + flake.depth * 1.3
+                        let drift = sin(time * 0.7 + flake.phase) * 12
+                        let x = flake.x * (size.width + 24) - 12 + drift
+                        let progress = (flake.y + time * (0.04 + flake.depth * 0.07))
+                            .truncatingRemainder(dividingBy: 1)
+                        let y = progress * (size.height + 4) - 2
+                        let bounds = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+                        context.opacity = 0.18 + flake.depth * 0.45
+                        context.fill(Path(ellipseIn: bounds), with: .color(color))
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
 }
