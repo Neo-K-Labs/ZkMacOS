@@ -140,9 +140,9 @@ WG.WrapperLoopback.ReadReplayInfo = readInfo
 buttons.download()
 assert(request == config.gameConfig.link_replays())
 buttons["Browse ZkLib"]()
-assert(request == "https://cdn.zk.smkt.ca/replays/")
+assert(request == "https://cdn.zklib.nk0.dev/replays/")
 WG.BrowserHandler.OpenUrl("https://zero-k.info/account", true)
-assert(request == "https://cdn.zk.smkt.ca/replays/" and popup:find("offline"))
+assert(request == "https://cdn.zklib.nk0.dev/replays/" and popup:find("offline"))
 local function pick(result, path)
 	Spring.PollMacReplay = function() return result, path end
 	buttons["Open Replay…"]()

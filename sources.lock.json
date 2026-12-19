@@ -9,13 +9,13 @@
   },
   "chobby": {
     "url": "https://github.com/Neo-K-Labs/Chobby.git",
-    "revision": "ad290480aac03e1b727aa3d0993b1640f8e47de0",
+    "revision": "716ec6d5e6265792979d2056cf4ef4454766dc0d",
     "branch": "macos-port",
     "upstream_base": "4a75537ec4a2cc256c57d3a30f4adefecd429400",
     "supported_game_version": "Zero-K v1.14.12.5"
   },
   "infrastructure": {
     "url": "https://github.com/Neo-K-Labs/Zero-K-Infrastructure.git",
-    "revision": "5231e6c9ef5f511c7c5c08a1bf1fcbbb40f06a0b"
+    "revision": "ebc4ab9f44ed6b6633a28fc620a669fb31d45bd3"
   }
 }
