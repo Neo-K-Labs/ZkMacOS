@@ -9,8 +9,7 @@ struct UpdateChecks {
 
         func requirements(includeRapid: Bool = true) -> ZeroKCompatibility.Requirements {
             checks += 1
-            return .init(engine: engine, lobbyGame: "Zero-K v1.14.10",
-                         stableGame: includeRapid ? "Zero-K v1.14.10" : nil,
+            return .init(engine: engine, lobbyGame: "Zero-K v1.15",
                          chobbyIsCurrent: includeRapid ? true : nil)
         }
 
@@ -327,17 +326,17 @@ struct UpdateChecks {
 
         let bundled = try ZeroKCompatibility.Baseline.load(from: contents.appendingPathComponent("Resources"))
         precondition(bundled.mismatches(with: .init(
-            engine: "2026.07.03", lobbyGame: "Zero-K v1.14.9", stableGame: "Zero-K v1.14.10.0", chobbyIsCurrent: true
+            engine: "2026.07.03", lobbyGame: "Zero-K v1.14.9", chobbyIsCurrent: true
         )).isEmpty)
         precondition(bundled.mismatches(with: .init(
-            engine: "2026.07.04", lobbyGame: "Zero-K v1.15", stableGame: "Zero-K v1.14.9", chobbyIsCurrent: false
-        )) == ["game", "Chobby"])
+            engine: "2026.07.04", lobbyGame: "Zero-K v1.15", chobbyIsCurrent: false
+        )) == ["Chobby"])
         precondition(bundled.mismatches(with: .init(
-            engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.15", chobbyIsCurrent: nil
-        )) == ["game"])
+            engine: "2026.07.04", lobbyGame: "Zero-K v1.15", chobbyIsCurrent: nil
+        )).isEmpty)
         precondition(bundled.mismatches(with: .init(
-            engine: "2026.08.01", lobbyGame: "Zero-K v1.15", stableGame: nil, chobbyIsCurrent: nil
-        )) == ["engine", "game"])
+            engine: "2026.08.01", lobbyGame: "Zero-K v1.15", chobbyIsCurrent: nil
+        )) == ["engine"])
         for (status, isCurrent) in [("ahead", true), ("identical", true), ("behind", false), ("diverged", false)] {
             let comparison = try ZeroKCompatibility.chobbyComparisonIsCurrent(Data("{\"status\":\"\(status)\"}".utf8))
             precondition(comparison == isCurrent)
@@ -371,10 +370,10 @@ struct UpdateChecks {
         precondition(recovered && !gate.usesRecoverySchedule && !gate.offlineOnly)
 
         let alternate = GraphicalLauncher(fetchRequirements: { _ in
-            .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.15", chobbyIsCurrent: false)
+            .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.15", chobbyIsCurrent: false)
         })
         let alternateAllowed = await alternate.checkCompatibility()
-        precondition(!alternateAllowed && alternate.compatibility == .outdated(["game", "Chobby"]))
+        precondition(!alternateAllowed && alternate.compatibility == .outdated(["Chobby"]))
         let unavailable = GraphicalLauncher(fetchRequirements: { _ in throw ZeroKCompatibility.CheckError.timedOut })
         let unavailableAllowed = await unavailable.checkCompatibility()
         precondition(!unavailableAllowed)
@@ -412,7 +411,7 @@ struct UpdateChecks {
         }
 
         let compatible: @Sendable (String) async throws -> ZeroKCompatibility.Requirements = { _ in
-            .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", stableGame: "Zero-K v1.14.10", chobbyIsCurrent: true)
+            .init(engine: "2026.07.04", lobbyGame: "Zero-K v1.14.10", chobbyIsCurrent: true)
         }
         try await checkLaunchNotices(in: temporary.appendingPathComponent("notice-data"), fetchRequirements: compatible)
         try checkSettingsReset(in: temporary.appendingPathComponent("reset-data"), fetchRequirements: compatible)

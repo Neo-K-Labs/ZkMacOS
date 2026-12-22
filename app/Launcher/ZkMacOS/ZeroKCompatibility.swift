@@ -47,13 +47,7 @@ nonisolated enum ZeroKCompatibility {
             if isAtLeast(recoil.engineVersion, latest.engine) != true {
                 components.append("engine")
             }
-            let stableGameIsCurrent = latest.stableGame.flatMap {
-                isAtLeast(chobby.supportedGameVersion, $0, prefix: "Zero-K v")
-            }
-            if isAtLeast(chobby.supportedGameVersion, latest.lobbyGame, prefix: "Zero-K v") != true
-                || stableGameIsCurrent == false {
-                components.append("game")
-            }
+            // Chobby fetches the exact game archive on demand; only bundled components can block Play.
             if latest.chobbyIsCurrent == false {
                 components.append("Chobby")
             }
@@ -64,7 +58,6 @@ nonisolated enum ZeroKCompatibility {
     struct Requirements: Sendable {
         let engine: String
         let lobbyGame: String
-        let stableGame: String?
         let chobbyIsCurrent: Bool?
     }
 
@@ -106,12 +99,10 @@ nonisolated enum ZeroKCompatibility {
         }
 
         async let lobby = WelcomeConnection.read()
-        async let game = try? fetchRapidRelease("zk", session: session)
         async let chobby = try? checkChobby(chobbyRevision, session: session)
         let welcome = try await lobby
         return await Requirements(
-            engine: welcome.engine, lobbyGame: welcome.game,
-            stableGame: game?.name, chobbyIsCurrent: chobby
+            engine: welcome.engine, lobbyGame: welcome.game, chobbyIsCurrent: chobby
         )
     }
 
