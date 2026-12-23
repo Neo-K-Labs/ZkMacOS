@@ -9,9 +9,9 @@
   },
   "chobby": {
     "url": "https://github.com/Neo-K-Labs/Chobby.git",
-    "revision": "716ec6d5e6265792979d2056cf4ef4454766dc0d",
+    "revision": "31682c721292eaca523a380c0959446d89f33350",
     "branch": "macos-port",
-    "upstream_base": "4a75537ec4a2cc256c57d3a30f4adefecd429400",
+    "upstream_base": "88c9520e4a47f8ad6eba30b52191284995a5de77",
     "supported_game_version": "Zero-K v1.14.12.5"
   },
   "infrastructure": {
