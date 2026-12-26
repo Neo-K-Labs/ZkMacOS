@@ -57,9 +57,9 @@ For help, see [known issues](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Known-Is
 
 ## Privacy
 
-**Automatic crash reports are on by default in released builds. Automatic error reports are off.** Reports are only used to fix bugs and crashes. The launcher and game share these settings.
+Public GitHub releases use Sentry to estimate active installations, measure launch reliability and performance, and flag compatibility problems. **Automatic crash and error reports default to on.** The launcher respects saved preferences. Optional files default to off.
 
-Go to **Settings → Telemetry** in the launcher to choose what to send, manage optional attachments, or turn reporting off entirely. To turn it all off, quit the game and use **Completely disable telemetry**. Restart the app for that switch to take effect. Local development builds don't send reports to Sentry. The [telemetry guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Telemetry) explains what's collected.
+Quit the game and use **Settings → Telemetry → Completely disable telemetry** to stop all Sentry collection. Low Data Mode pauses telemetry automatically. It resumes on an unrestricted connection if you left telemetry enabled. Development and self-compiled builds never start Sentry. See the [telemetry guide](TELEMETRY.md) for details.
 
 ## AI disclosure
 

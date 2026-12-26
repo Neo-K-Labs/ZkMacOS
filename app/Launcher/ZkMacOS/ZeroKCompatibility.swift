@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import zlib
+@preconcurrency import Sentry
 
 nonisolated enum ZeroKCompatibility {
     static var environmentOverride: Bool? {
@@ -42,6 +43,20 @@ nonisolated enum ZeroKCompatibility {
             return try decoder.decode(Self.self, from: data)
         }
 
+        func confirmedBlocks(_ latest: Requirements) -> [String: String] {
+            var blocks: [String: String] = [:]
+            if latest.engine.count <= 80,
+               latest.engine.wholeMatch(of: #/[0-9]+(?:\.[0-9]+)+(?:-[0-9]+-g[a-fA-F0-9]+)?/#) != nil,
+               isAtLeast(recoil.engineVersion, latest.engine) == false {
+                blocks["engine"] = latest.engine
+            }
+            if latest.chobbyIsCurrent == false, let version = latest.chobbyVersion,
+               version.count <= 80, version.wholeMatch(of: #/Chobby v[0-9]+(?:\.[0-9]+)+/#) != nil {
+                blocks["chobby"] = version
+            }
+            return blocks
+        }
+
         func mismatches(with latest: Requirements) -> [String] {
             var components: [String] = []
             if isAtLeast(recoil.engineVersion, latest.engine) != true {
@@ -59,6 +74,7 @@ nonisolated enum ZeroKCompatibility {
         let engine: String
         let lobbyGame: String
         let chobbyIsCurrent: Bool?
+        var chobbyVersion: String? = nil
     }
 
     struct Welcome: Decodable {
@@ -82,7 +98,7 @@ nonisolated enum ZeroKCompatibility {
         case timedOut
     }
 
-    static func fetchRequirements(chobbyRevision: String) async throws -> Requirements {
+    static func fetchRequirements(chobbyRevision: String, span: (any Sentry.Span)? = nil) async throws -> Requirements {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 6
         configuration.timeoutIntervalForResource = 8
@@ -98,18 +114,34 @@ nonisolated enum ZeroKCompatibility {
             session.invalidateAndCancel()
         }
 
-        async let lobby = WelcomeConnection.read()
-        async let chobby = try? checkChobby(chobbyRevision, session: session)
+        async let lobby = timed(span, "lobby.welcome") { try await WelcomeConnection.read() }
+        async let chobby = try? checkChobby(chobbyRevision, session: session, span: span)
         let welcome = try await lobby
-        return await Requirements(
-            engine: welcome.engine, lobbyGame: welcome.game, chobbyIsCurrent: chobby
-        )
+        let checked = await chobby
+        return Requirements(engine: welcome.engine, lobbyGame: welcome.game, chobbyIsCurrent: checked?.0,
+                            chobbyVersion: checked?.1)
     }
 
-    private static func checkChobby(_ revision: String, session: URLSession) async throws -> Bool {
-        let stable = try await fetchRapidRelease("zkmenu", checking: revision, session: session)
+    private static func timed<T>(_ parent: (any Sentry.Span)?, _ name: String,
+                                 _ operation: () async throws -> T) async rethrows -> T {
+        let child = parent?.startChild(operation: name)
+        do {
+            let result = try await operation()
+            child?.finish(status: .ok)
+            return result
+        } catch {
+            let timeout = error as? CheckError == .timedOut || (error as? URLError)?.code == .timedOut
+            child?.finish(status: Task.isCancelled ? .cancelled : timeout ? .deadlineExceeded : .unavailable)
+            throw error
+        }
+    }
+
+    private static func checkChobby(_ revision: String, session: URLSession, span: (any Sentry.Span)?) async throws -> (Bool, String) {
+        let stable = try await timed(span, "rapid.zkmenu") {
+            try await fetchRapidRelease("zkmenu", checking: revision, session: session)
+        }
         guard !stable.revisions.isEmpty else { throw CheckError.invalidResponse }
-        return try await chobbyIsCurrent(revision, stable: stable, session: session)
+        return (try await chobbyIsCurrent(revision, stable: stable, session: session, span: span), stable.name)
     }
 
     private static func isAtLeast(_ local: String, _ minimum: String, prefix: String = "") -> Bool? {
@@ -133,7 +165,7 @@ nonisolated enum ZeroKCompatibility {
         return local.hash == minimum.hash
     }
 
-    static func chobbyIsCurrent(_ revision: String, stable: RapidRelease, session: URLSession) async throws -> Bool {
+    static func chobbyIsCurrent(_ revision: String, stable: RapidRelease, session: URLSession, span: (any Sentry.Span)? = nil) async throws -> Bool {
         if stable.revisions.contains(revision) { return true }
         if let local = stable.checkedRevisionName, let isCurrent = isAtLeast(local, stable.name, prefix: "Chobby v") {
             return isCurrent
@@ -147,7 +179,7 @@ nonisolated enum ZeroKCompatibility {
             let url = URL(string: "https://api.github.com/repos/ZeroK-RTS/Chobby/compare/\(base)...\(revision)?per_page=1")!
             var request = URLRequest(url: url)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await timed(span, "github.compare") { try await session.data(for: request) }
             guard let status = (response as? HTTPURLResponse)?.statusCode else { throw CheckError.invalidResponse }
             if status == 404 {
                 comparedAll = false
@@ -214,7 +246,7 @@ nonisolated enum ZeroKCompatibility {
         return RapidRelease(name: String(stable[3]), revisions: revisions, checkedRevisionName: checkedRevisionName)
     }
 
-    private static func gunzip(_ data: Data) throws -> Data {
+    static func gunzip(_ data: Data) throws -> Data {
         try data.withUnsafeBytes { input -> Data in
             var stream = z_stream()
             stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: Bytef.self).baseAddress)

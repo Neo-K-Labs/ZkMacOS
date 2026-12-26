@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import uuid
 import hashlib
 import base64
 from zipfile import ZipFile
@@ -97,20 +98,39 @@ native_files.update(libraries.bundle(helper_roots, resources / 'client', 'arm64'
 sparkle = root / '.cache/sparkle-2.10.1'
 shutil.copytree(sparkle / 'Sparkle.framework', frameworks / 'Sparkle.framework', symlinks=True)
 copy(sparkle / 'LICENSE', resources / 'licenses/Sparkle-MIT.txt')
+sentry = root / '.cache/sentry-9.38.0/Sentry.xcframework/macos-arm64_arm64e_x86_64'
+sentry_flags = ['-F', str(sentry), '-framework', 'Sentry', '-lc++', '-Xlinker', '-ObjC']
+copy(sentry / 'Sentry.framework/Resources/PrivacyInfo.xcprivacy', resources / 'PrivacyInfo.xcprivacy')
+copy(root / 'app/Sentry-MIT.txt', resources / 'licenses/Sentry-MIT.txt')
 launcher_object = build / 'Zero-K-launcher.o'
+identity = source_metadata(root, os.environ)
 is_release = os.environ.get('ZKMACOS_RELEASE_BUILD') == '1'
-release_flags = ['-D', 'ZKMACOS_RELEASE', '-D', 'ZKMACOS_RELEASE_REPORTING'] if is_release else []
+release_flags = ['-D', 'ZKMACOS_RELEASE'] if is_release else []
+if 'release_version' in identity:
+    release_flags += ['-D', 'ZKMACOS_RELEASE_REPORTING']
 launcher = root / 'app/Launcher/ZkMacOS'
 launcher_sources = sorted(launcher.rglob('*.swift'))
 subprocess.run(['swiftc', '-O', '-g', '-whole-module-optimization', '-c',
                 '-module-cache-path', str(build / 'swift-cache'), '-target', 'arm64-apple-macos26.0',
-                '-framework', 'AppKit', '-F', str(frameworks), '-framework', 'Sparkle',
+                '-framework', 'AppKit', '-F', str(frameworks), '-framework', 'Sparkle', *sentry_flags,
                 '-D', 'ZKMACOS_PACKAGED', *release_flags, str(root / 'app/main.swift'),
                 *map(str, launcher_sources), '-o', str(launcher_object)], check=True)
-subprocess.run(['swiftc', '-target', 'arm64-apple-macos26.0', '-framework', 'AppKit', '-F', str(frameworks), '-framework', 'Sparkle',
+subprocess.run(['swiftc', '-target', 'arm64-apple-macos26.0', '-framework', 'AppKit', '-F', str(frameworks), '-framework', 'Sparkle', *sentry_flags,
                 '-Xlinker', '-rpath', '-Xlinker', '@loader_path/../Frameworks',
                 str(launcher_object), '-o', str(contents / 'MacOS/Zero-K')], check=True)
 subprocess.run(['dsymutil', str(contents / 'MacOS/Zero-K'), '-o', str(build / 'Zero-K.app.dSYM')], check=True)
+if 'release_version' in identity:
+    symbols = build / 'symbols' / identity['release_version']
+    symbols.mkdir(parents=True, exist_ok=True)
+    copy(build / 'Zero-K.app.dSYM', symbols / 'Zero-K.app.dSYM')
+    subprocess.run(['dsymutil', engine_build / 'spring', '-o', symbols / 'Spring.app.dSYM'], check=True)
+
+    def binary_uuid(path):
+        return subprocess.check_output(['dwarfdump', '--uuid', path], text=True).split()[1]
+
+    for binary, dsym in [(contents / 'MacOS/Zero-K', 'Zero-K.app.dSYM'), (spring / 'MacOS/spring', 'Spring.app.dSYM')]:
+        if binary_uuid(binary) != binary_uuid(symbols / dsym):
+            raise RuntimeError(f'Wrong debug symbols for {binary.name}')
 asset_info = stage.parent / 'asset-info.plist'
 subprocess.run(['xcrun', 'actool', '--compile', str(resources), '--platform', 'macosx',
                 '--minimum-deployment-target', '26.0', '--app-icon', 'AppIcon',
@@ -134,6 +154,9 @@ copy(resources / 'Zero-K.icns', spring / 'Resources/Zero-K.icns')
 subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(spring.parent)], check=True)
 info.update(plistlib.loads(asset_info.read_bytes()))
 info['CFBundleIconFile'] = 'Zero-K.icns'
+if 'release_version' in identity:
+    # Give each packaged artifact its own signed executable digest, even for a rebuild of a tag.
+    info['ZKReleaseArtifact'] = str(uuid.uuid4())
 if public_key:
     info.update({'SUFeedURL': 'https://github.com/Neo-K-Labs/ZkMacOS/releases/latest/download/appcast.xml',
                  'SUPublicEDKey': public_key, 'SUEnableAutomaticChecks': True,
@@ -160,7 +183,7 @@ for name in ('LICENSE.txt', 'ThirdPartyNotices.txt'):
     copy(dotnet / name, resources / 'licenses' / ('dotnet-' + name))
 copy(root / 'sources.lock.json', resources / 'sources.lock.json')
 pins = json.loads((root / 'sources.lock.json').read_text())
-port_build = {**source_metadata(root, os.environ),
+port_build = {**identity,
               'app_version': version, 'app_build': info['CFBundleVersion'],
               'engine_version': pins['recoil']['engine_version']}
 port_build['build_kind'] = 'release' if is_release else 'development'

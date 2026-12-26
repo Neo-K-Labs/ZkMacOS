@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 
 struct GameFiles {
-    static let enginePath = "Helpers/Spring.app/Contents/MacOS/spring"
+    nonisolated static let enginePath = "Helpers/Spring.app/Contents/MacOS/spring"
 
     let bundle: Bundle
     let resources: URL
@@ -158,14 +158,6 @@ struct GameFiles {
 
         3. This experimental port is not thoroughly tested. Expect bugs and crashes. Play ranked at your own risk: you accept responsibility for any resulting loss or Elo change.
         """
-        let link = NSTextField(labelWithAttributedString: NSAttributedString(
-            string: "Report ZkMacOS issues on GitHub",
-            attributes: [.link: URL(string: "https://github.com/Neo-K-Labs/ZkMacOS/issues")!]
-        ))
-        link.isSelectable = true
-        link.allowsEditingTextAttributes = true
-        link.sizeToFit()
-        alert.accessoryView = link
         alert.addButton(withTitle: "I Understand")
         alert.addButton(withTitle: "Cancel")
         NSApplication.shared.activate()
@@ -220,7 +212,7 @@ struct GameFiles {
             case .fpsLimit: 60
             case .mapCacheMiB: 10 * 1024
             case .mapCacheDays: 90
-            case .retina, .trackpad, .fastCDN, .automaticCrashReports: 1
+            case .retina, .trackpad, .fastCDN, .automaticCrashReports, .automaticErrorReports: 1
             default: isSensitivity ? 1 : 0
             }
         }

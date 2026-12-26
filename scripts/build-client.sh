@@ -51,6 +51,9 @@ with ZipFile(archive, 'w', ZIP_DEFLATED, compresslevel=6) as package:
         if file.suffix.lower() in ('.dll', '.so', '.exe', '.pdb'):
             continue  # AI/runtime binaries are built and bundled separately for ARM64.
         content = file.read_bytes()
+        if name in ('LuaMenu/widgets/gui_macos_display.lua', 'LuaMenu/widgets/gui_replay_handler.lua'):
+            patch = chobby.parents[1] / 'patches' / (file.stem + '.patch')
+            content = subprocess.check_output(['patch', '-s', '-f', '-o', '-', file, patch])
         if name == 'modinfo.lua':
             content = content.replace(b'"$VERSION"', b'"macos-source"')
         package.writestr(name, content)

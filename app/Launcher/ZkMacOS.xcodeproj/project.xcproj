@@ -62,6 +62,8 @@
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
         "SUPPORTED_PLATFORMS": "macosx",
         "SUPPORTS_MACCATALYST": "NO",
+        "FRAMEWORK_SEARCH_PATHS": "$(inherited) $(SRCROOT)/../../.cache/sentry-9.38.0/Sentry.xcframework/macos-arm64_arm64e_x86_64",
+        "OTHER_LDFLAGS": "$(inherited) -framework Sentry -lc++ -ObjC",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
         "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
         "SWIFT_EMIT_LOC_STRINGS": "YES",

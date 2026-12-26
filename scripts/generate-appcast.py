@@ -5,6 +5,7 @@
 """Sign a release DMG and appcast, hosted together as GitHub release assets."""
 from pathlib import Path
 import base64
+import hashlib
 import os
 import plistlib
 import re
@@ -60,6 +61,8 @@ def generate_appcast(directory, tool, private_key, repository, *, delta=None):
     for name, value in (('version', info['CFBundleVersion']), ('shortVersionString', version),
                         ('minimumSystemVersion', info['LSMinimumSystemVersion'])):
         ET.SubElement(item, '{' + SPARKLE + '}' + name).text = str(value)
+    launcher = directory / 'Zero-K.app/Contents/MacOS/Zero-K'
+    ET.SubElement(item, 'launcherSHA256').text = hashlib.sha256(launcher.read_bytes()).hexdigest()
     enclosure(item, directory / ASSET, {})
     if delta:
         archive, from_build = delta

@@ -1,3 +1,4 @@
+local popen = io.popen
 local file = assert(io.open("external/chobby/LuaMenu/widgets/gui_settings_window.lua"))
 local source = file:read("*a")
 file:close()
@@ -32,14 +33,16 @@ Platform = {osFamily = "MacOS"}
 WG = {Chobby = {Configuration = {game_settings = {ShowFPS = 1}}}}
 widget = {}
 io = {open = function(path, mode)
-	if mode == "r" then return files[path] and {close = function() end} or nil end
+	if mode == "r" then return files[path] and {read = function() return files[path] end, close = function() end} or nil end
 	return {write = function(_, text) files[path] = text end, close = function() end}
 end}
 os = {
 	rename = function(from, to) files[to] = files[from]; files[from] = nil end,
 	remove = function(path) files[path] = nil end,
 }
-dofile("external/chobby/LuaMenu/widgets/gui_macos_display.lua")
+local patch = assert(popen("patch -s -f -o - external/chobby/LuaMenu/widgets/gui_macos_display.lua patches/gui_macos_display.patch"))
+assert(loadstring(patch:read("*a")))()
+assert(patch:close())
 files["macos-report-configuration"], files["macos-report-screenshot"] = "", ""
 now = 1
 widget:Update()
@@ -62,3 +65,18 @@ settings.MacDisableAllTelemetry = 1
 widget:DrawScreen()
 assert(screenshots == 1)
 print("PASS: Chobby honors the master switch and exports diagnostics for manual reports")
+
+local token = "01234567-89ab-cdef-0123-456789abcdef"
+files["macos-launch-request"] = token
+widget:DrawScreen()
+assert(not files["macos-lobby-ready"])
+WG.Chobby.interfaceRoot, WG.Chobby.lobbyInterfaceHolder = {}, {}
+widget:DrawScreen()
+assert(not files["macos-lobby-ready"])
+settings.MacDisableAllTelemetry = 0
+widget:DrawScreen()
+assert(files["macos-lobby-ready"] == token and WG.MacLaunchToken == token)
+files["macos-lobby-ready"] = nil
+widget:DrawScreen()
+assert(not files["macos-lobby-ready"])
+print("PASS: Chobby signals the first ready draw once")

@@ -80,12 +80,17 @@ struct UpdateChecks {
             let xml = Data("""
             <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
             <sparkle:version>\(build)</sparkle:version><sparkle:shortVersionString>\(version)</sparkle:shortVersionString>
+            <launcherSHA256>fixture</launcherSHA256>
             <enclosure sparkle:edSignature="\(signature)" url="https://github.com/Neo-K-Labs/ZkMacOS/releases/download/\(version)/Zero-K-macOS-arm64.dmg"/>
             </item></channel></rss>
             """.utf8)
             let ed = try signingKey.signature(for: xml).base64EncodedString()
             return xml + Data("<!-- sparkle-signatures:\nedSignature: \(ed)\nlength: \(xml.count)\n-->".utf8)
         }
+        let published = try feed(15, tag)
+        precondition(UpdateChannel.signedBuild(published, key: signingKey.publicKey, tag: tag, launcher: "fixture") == 15)
+        precondition(UpdateChannel.signedBuild(published, key: signingKey.publicKey, tag: tag, launcher: "rebuild") == nil)
+        precondition(UpdateChannel.signedBuild(published, key: signingKey.publicKey, tag: other, launcher: "fixture") == nil)
         func release(_ name: String) -> String {
             """
             {"draft":false,"prerelease":true,"tag_name":"\(name)","published_at":"2026-12-12T00:00:00Z",
@@ -337,6 +342,10 @@ struct UpdateChecks {
         precondition(bundled.mismatches(with: .init(
             engine: "2026.08.01", lobbyGame: "Zero-K v1.15", chobbyIsCurrent: nil
         )) == ["engine"])
+        precondition(bundled.confirmedBlocks(.init(engine: "invalid", lobbyGame: "Zero-K v2", chobbyIsCurrent: nil)).isEmpty)
+        precondition(bundled.confirmedBlocks(.init(engine: "2026.07.04", lobbyGame: "Zero-K v2", chobbyIsCurrent: true)).isEmpty)
+        precondition(bundled.confirmedBlocks(.init(engine: "2026.08.01", lobbyGame: "Zero-K v2", chobbyIsCurrent: false,
+                                                  chobbyVersion: "Chobby v1.20")) == ["engine": "2026.08.01", "chobby": "Chobby v1.20"])
         for (status, isCurrent) in [("ahead", true), ("identical", true), ("behind", false), ("diverged", false)] {
             let comparison = try ZeroKCompatibility.chobbyComparisonIsCurrent(Data("{\"status\":\"\(status)\"}".utf8))
             precondition(comparison == isCurrent)
@@ -426,7 +435,7 @@ struct UpdateChecks {
         UserDefaults.standard.set(64, forKey: "maximumMapCacheSizeMiB")
         launcher.loadGameSettings()
         precondition(launcher.gameValue(.retina) == 1)
-        precondition(launcher.gameValue(.automaticCrashReports) == 1 && launcher.gameValue(.automaticErrorReports) == 0)
+        precondition(launcher.gameValue(.automaticCrashReports) == 1 && launcher.gameValue(.automaticErrorReports) == 1)
         launcher.setGameSetting(.reportReplay, value: 1)
         launcher.setGameSetting(.disableTelemetry, value: 1)
         precondition(launcher.gameValue(.disableTelemetry) == 1 && launcher.gameValue(.reportReplay) == 1)
@@ -692,7 +701,7 @@ struct UpdateChecks {
 
         let resetTelemetry = try launcher.resetSettings([.telemetry])
         precondition(resetTelemetry && launcher.gameValue(.disableTelemetry) == 0)
-        precondition(launcher.gameValue(.reportReplay) == 0 && launcher.gameValue(.automaticCrashReports) == 1)
+        precondition(launcher.gameValue(.reportReplay) == 0 && launcher.gameValue(.automaticCrashReports) == 1 && launcher.gameValue(.automaticErrorReports) == 1)
         let config = try GameFiles.configValues(at: data.appendingPathComponent("springsettings.cfg"))
         precondition(config["VSync"] == "1" && config["MacRetinaMode"] == "1" && exists(notice))
 

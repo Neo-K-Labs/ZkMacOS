@@ -53,3 +53,5 @@ Upstreams:
 - https://github.com/rlabrecque/Steamworks.NET/releases/tag/2025.164.1
 - https://github.com/dotnet/runtime
 - https://github.com/sparkle-project/Sparkle
+
+The launcher statically links [Sentry Cocoa 9.38.0](https://github.com/getsentry/sentry-cocoa/tree/9.38.0) under the [MIT license](app/Sentry-MIT.txt). Its privacy manifest ships in the app resources.

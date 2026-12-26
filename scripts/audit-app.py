@@ -23,7 +23,7 @@ if info.get('CFBundleExecutable') != launcher.name or not libraries.macho(launch
 if info.get('LSUIElement') or info.get('LSBackgroundOnly'):
     errors.append('Zero-K launcher must appear as a regular macOS application')
 resources = app / 'Contents/Resources'
-for name in ('Assets.car', 'Zero-K.icns'):
+for name in ('Assets.car', 'Zero-K.icns', 'PrivacyInfo.xcprivacy', 'licenses/Sentry-MIT.txt'):
     if not (resources / name).is_file():
         errors.append('Missing graphical launcher resource: ' + name)
 if 'LSApplicationCategoryType' in info or 'LSSupportsGameMode' in info:

@@ -1,0 +1,25 @@
+--- gui_macos_display.lua
++++ gui_macos_display.lua
+@@ -38,7 +38,22 @@
+ 	end
+ end
+ 
++local ready = false
+ function widget:DrawScreen()
++	if not ready and WG.Chobby and WG.Chobby.interfaceRoot and WG.Chobby.lobbyInterfaceHolder
++			and Spring.GetGameName() == "" and Spring.GetConfigInt("MacDisableAllTelemetry", 0) == 0 then
++		-- Echo only the current Play request after Chili has drawn the lobby.
++		ready = true
++		local request = io.open("macos-launch-request", "r")
++		if request then
++			local token = request:read(36)
++			request:close()
++			if token and #token == 36 and token:match("^[%x%-]+$") then
++				os.rename("macos-launch-request", "macos-lobby-ready")
++				WG.MacLaunchToken = token
++			end
++		end
++	end
+ 	if not captureRequested then return end
+ 	captureRequested = false
+ 	if Spring.GetConfigInt("MacDisableAllTelemetry", 0) == 1 or Spring.GetGameName() ~= "" then return end

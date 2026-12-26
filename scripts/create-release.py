@@ -116,22 +116,7 @@ def run_checks(display):
         display.run([sys.executable, ROOT / 'tests' / name])
     display.run(['uv', 'run', '--no-project', '--python', 'python3', '--with', 'cryptography==46.0.3',
                  '--with', 'rich==14.2.0', 'python', 'tests/check-appcast.py'])
-    display.run(['swiftc', '-D', 'UPDATE_CHECK_TESTS', '-D', 'ZKMACOS_PACKAGED', '-D', 'ZKMACOS_RELEASE',
-                 '-framework', 'AppKit', '-F', '.cache/sparkle-2.10.1',
-                 '-framework', 'Sparkle', '-Xlinker', '-rpath', '-Xlinker', str(ROOT / '.cache/sparkle-2.10.1'),
-                 'app/Launcher/ZkMacOS/GameFiles.swift', 'app/Launcher/ZkMacOS/GraphicalLauncher.swift',
-                 'app/Launcher/ZkMacOS/DeveloperShortcut.swift', 'app/Launcher/ZkMacOS/UpdateChannel.swift',
-                 'app/Launcher/ZkMacOS/ZeroKCompatibility.swift', 'app/Launcher/ZkMacOS/CrashReporting.swift',
-                 'app/main.swift', 'tests/check-updates.swift', '-o', 'build/check-updates'])
-    display.run(['build/check-updates'])
-    for suffix, flags in (('release', ['-D', 'ZKMACOS_RELEASE_REPORTING']), ('development', [])):
-        binary = 'build/check-reporting-' + suffix
-        display.run(['swiftc', '-module-cache-path', 'build/swift-cache', '-D', 'CRASH_REPORT_TESTS', *flags,
-                     '-framework', 'AppKit', '-F', '.cache/sparkle-2.10.1', '-framework', 'Sparkle',
-                     '-Xlinker', '-rpath', '-Xlinker', str(ROOT / '.cache/sparkle-2.10.1'),
-                     'app/main.swift', 'app/Launcher/ZkMacOS/GameFiles.swift', 'app/Launcher/ZkMacOS/CrashReporting.swift',
-                     'tests/check-crash-reporting.swift', '-o', binary])
-        display.run([binary])
+    display.run(['bash', 'tests/check-launcher.sh'])
 
 
 def verify_dmg(display, tag, build_number):
@@ -275,10 +260,17 @@ def main():
         if args.prepare_only:
             display.console.print('Signed artifacts are ready in dist/. No release created.', markup=False)
             return
+        symbols = ROOT / 'build/symbols' / tag
+        if os.environ.get('SENTRY_AUTH_TOKEN') and os.environ.get('SENTRY_ORG') and os.environ.get('SENTRY_PROJECT'):
+            destination = os.environ['SENTRY_ORG'] + '/' + os.environ['SENTRY_PROJECT']
+            display.run(['sentry', 'debug-file', 'upload', destination, symbols])
+        else:
+            display.console.print(f'Sentry upload not configured. Keep the matching dSYMs in {symbols}.')
         notes_file = args.notes_file or ROOT / 'build/release-notes.md'
         if not args.notes_file:
             notes_file.write_text('Unofficial, experimental Zero-K client for Apple Silicon Macs running macOS 26 or newer.\n\n'
                                   'Download the DMG and drag `Zero-K.app` into `Applications`; see the [installation guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Installation).\n\n'
+                                  'This release adds Sentry usage and launch timings. Automatic crash and error reporting default to on. Saved choices are preserved. See Settings → Telemetry or the [privacy guide](https://github.com/Neo-K-Labs/ZkMacOS/blob/main/TELEMETRY.md).\n\n'
                                   f'Source commit: {commit}\n')
         url = create_draft(display, tag, commit, notes_file, delta=delta[0] if delta else None)
         display.console.print('Draft editor: ' + url, markup=False)

@@ -76,7 +76,7 @@ struct MaintenanceSettingsView: View {
                 resetOption(.launcher, "Launcher", description: "Restores startup, Steam, and update preferences. Startup notices will appear again.")
                 resetOption(.game, "Game", description: "Restores engine, graphics, input, map cache, start message, and in-game interface settings.")
                 resetOption(.lobby, "Chobby Lobby", description: "Restores lobby preferences and clears saved sign-in.")
-                resetOption(.telemetry, "Telemetry", description: "Restores report and attachment defaults. Automatic crash reports will be enabled.")
+                resetOption(.telemetry, "Telemetry", description: "Enables usage, performance, crash and error reporting. Disables optional attachments.")
             }
 
             Text("Saves, replays, and downloaded content are kept.")

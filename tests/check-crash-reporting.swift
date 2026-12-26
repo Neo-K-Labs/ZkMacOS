@@ -1,13 +1,21 @@
+import AppKit
 import Foundation
+import Sentry
+import os
 
 final class ReportTransport: URLProtocol {
-    static var requests = 0
-    static var bodies: [Data] = []
+    static let offline = OSAllocatedUnfairLock(initialState: false)
+    static let bodies = OSAllocatedUnfairLock(initialState: [String]())
+    static var payloads: [String] { bodies.withLock { $0 } }
+    static func record(_ body: Data) {
+        let bytes = body.starts(with: [31, 139]) ? try! ZeroKCompatibility.gunzip(body) : body
+        bodies.withLock { $0.append(String(decoding: bytes, as: UTF8.self)) }
+    }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Self.requests += 1
-        if let body = request.httpBody { Self.bodies.append(body) }
+        precondition(request.url?.host == "localhost.invalid")
+        if let body = request.httpBody { Self.record(body) }
         else if let stream = request.httpBodyStream {
             stream.open()
             defer { stream.close() }
@@ -18,7 +26,11 @@ final class ReportTransport: URLProtocol {
                 if size <= 0 { break }
                 body.append(contentsOf: buffer.prefix(size))
             }
-            Self.bodies.append(body)
+            Self.record(body)
+        }
+        if Self.offline.withLock({ $0 }) {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
         }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)
@@ -28,6 +40,14 @@ final class ReportTransport: URLProtocol {
 
 struct CrashReportChecks {
     static func run() {
+        Task { @MainActor in
+            await check()
+            exit(0)
+        }
+        RunLoop.main.run()
+    }
+
+    @MainActor static func check() async {
         let bundle = URL(fileURLWithPath: "/Applications/Zero-K.app")
         let engine = bundle.appendingPathComponent("Contents/Helpers/Spring.app/Contents/MacOS/spring").path
         let system = "/usr/lib/system/libsystem_kernel.dylib"
@@ -46,14 +66,12 @@ struct CrashReportChecks {
             return bytes
         }
         let event = CrashReporting.crashEvent(report(), bundle: bundle)!
-        precondition((event["tags"] as? [String: String])?["source"] == "game")
+        precondition(event.tags?["source"] == "game")
         let executable = bundle.appendingPathComponent("Contents/MacOS/Zero-K").path
         let launcherCrash = CrashReporting.crashEvent(report(path: executable, image: executable), bundle: bundle)
-        precondition((launcherCrash?["tags"] as? [String: String])?["source"] == "launcher")
-        let encoded = String(data: try! JSONSerialization.data(withJSONObject: event), encoding: .utf8)!
-        for secret in ["private-user", "private-name", "private-chat", "/Applications/", "userID", "asi"] {
-            precondition(!encoded.contains(secret), "Private fields must not be copied")
-        }
+        precondition(launcherCrash?.tags?["source"] == "launcher")
+        precondition(event.exceptions?.first?.stacktrace?.frames.count == 2)
+        precondition(event.debugMeta?.first?.codeFile == "spring")
         precondition(CrashReporting.crashEvent(report(symbol: "SomeSimulation::Update()"), bundle: bundle) == nil,
                      "A Mac frame farther down does not attribute a simulation crash")
         precondition(CrashReporting.crashEvent(report(image: mesa), bundle: bundle) != nil)
@@ -67,10 +85,13 @@ struct CrashReportChecks {
         precondition(CrashReporting.logErrors("Error in Update(): LuaUI/Widgets/gui_upstream.lua:42").isEmpty)
         precondition(CrashReporting.gameVersion("Game: Zero-K v1.13.10.0; user=private") == "Zero-K v1.13.10.0")
 
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let child = CommandLine.arguments.contains("--crash-child")
+        let profile = child ? CommandLine.arguments.last! : UUID().uuidString
+        precondition(UUID(uuidString: profile) != nil)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(profile)
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let suite = "org.zerok.report-test." + UUID().uuidString
+        let suite = "org.zerok.report-test." + profile
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let config = directory.appendingPathComponent("springsettings.cfg")
@@ -79,43 +100,102 @@ struct CrashReportChecks {
         }
         let transport = URLSessionConfiguration.ephemeral
         transport.protocolClasses = [ReportTransport.self]
-        if !CrashReporting.releaseBuild {
+        func makeReporter() -> CrashReporting {
+            CrashReporting(data: directory, defaults: defaults, configuration: transport)
+        }
+        func flush() async {
+            await Task.detached { SentrySDK.flush(timeout: 3) }.value
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        func contains(_ text: String) -> Bool {
+            ReportTransport.payloads.contains { $0.contains(text) }
+        }
+        // Optional subprocess test, always isolated from production and outside the normal release checks.
+        if child || CommandLine.arguments.contains("--test-native-crash") {
+            precondition(CrashReporting.releaseBuild)
             write(0)
-            let development = CrashReporting(data: directory, defaults: defaults, configuration: transport)
-            precondition(development.disabled)
-            _ = development.queue.sync { development.send(["message": "must never send from dev"], key: "dev") }
-            precondition(ReportTransport.requests == 0)
-            print("Development builds cannot send Sentry reports")
+            if !child {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+                process.arguments = ["--crash-child", profile]
+                try! process.run()
+                process.waitUntilExit()
+                precondition(process.terminationReason == .uncaughtSignal)
+                defaults.synchronize()
+            }
+            let native = makeReporter()
+            await native.networkChanged(constrained: false)
+            if child {
+                defaults.synchronize()
+                try? await Task.sleep(for: .milliseconds(300))
+                SentrySDK.crash()
+                exit(2)
+            }
+            try? await Task.sleep(for: .seconds(2))
+            await flush()
+            let crashes = ReportTransport.payloads.filter { $0.contains("Launcher crash") }
+            precondition(crashes.count == 1 && crashes[0].contains("instruction_addr"))
+            for field in ["\"arch\"", "/Users/", "arm64", "processor_count", "device_app_hash"] {
+                precondition(!crashes[0].contains(field), field)
+            }
+            native.closeSDK()
+            print("One native crash was collected on restart with filtered hardware and frames")
             return
         }
-        write(1)
-        let disabled = CrashReporting(data: directory, defaults: defaults, configuration: transport)
-        precondition(disabled.disabled && !disabled.automatic("MacAutomaticCrashReporting"))
-        _ = disabled.queue.sync { disabled.send(["message": "must never send"], key: "disabled") }
-        precondition(ReportTransport.requests == 0)
-        write(0)
-        precondition(disabled.disabled, "Re-enabling requires restart")
-        let enabled = CrashReporting(data: directory, defaults: defaults, configuration: transport)
-        precondition(!enabled.disabled && enabled.automatic("MacAutomaticErrorReporting"))
-        write(1)
-        precondition(!enabled.automatic("MacAutomaticErrorReporting"))
-        _ = enabled.queue.sync { enabled.send(["message": "blocked after opt-out"], key: "opt-out") }
-        precondition(ReportTransport.requests == 0)
-        write(0)
-        enabled.queue.sync {
-            enabled.send(["message": "transport verification"], key: "once")
-            enabled.send(["message": "transport verification"], key: "once")
+        for contents in [Data([0xff]), Data("MacDisableAllTelemetry = 1\n".utf8)] {
+            try! contents.write(to: config)
+            let disabled = makeReporter()
+            await disabled.networkChanged(constrained: false)
+            precondition(disabled.disabled && !disabled.isActive && !SentrySDK.isEnabled)
+            precondition(ReportTransport.payloads.isEmpty && !FileManager.default.fileExists(atPath: disabled.cache.path))
         }
-        precondition(ReportTransport.requests == 1, "Successful reports are deduplicated")
-        _ = enabled.queue.sync {
-            enabled.send(["message": "attachment test"], key: "attachment", prepared: ReportFiles(bytes: ["fixture.txt": Data("attachment payload".utf8)]))
+        try! Data().write(to: config)
+        let reporter = makeReporter()
+        precondition(!reporter.configuration.allowsConstrainedNetworkAccess)
+        await reporter.networkChanged(constrained: true)
+        precondition(!SentrySDK.isEnabled && reporter.session == nil)
+        await reporter.networkChanged(constrained: false)
+        if !CrashReporting.releaseBuild {
+            precondition(reporter.disabled && !SentrySDK.isEnabled && ReportTransport.payloads.isEmpty)
+            print("Development builds cannot start Sentry")
+            return
         }
-        let envelope = String(data: ReportTransport.bodies.last!, encoding: .utf8)!
-        precondition(envelope.contains("fixture.txt") && envelope.contains("attachment payload") && envelope.contains("attachment"))
-        // Exercise real file collection, correlation, sanitization and envelope bytes.
-        write(0)
-        try! "MacReportLogs = 1\nMacReportConfiguration = 1\n".write(to: config, atomically: true, encoding: .utf8)
-        let reporter = CrashReporting(data: directory, defaults: defaults, configuration: transport)
+        precondition(reporter.isActive && reporter.automatic("MacAutomaticCrashReporting") && reporter.automatic("MacAutomaticErrorReporting"))
+        await reporter.networkChanged(constrained: false)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        await flush()
+        precondition(contains("\"did\""), "Automatic session missing")
+        let identifier = try! Data(contentsOf: reporter.cache.appendingPathComponent("INSTALLATION"))
+        reporter.queue.sync {
+            let event = CrashReporting.errorEvent("transport verification", source: "game")
+            precondition(reporter.send(event, key: "once") != nil)
+            precondition(reporter.send(event, key: "once") == nil)
+            let feedback = Event(level: .info)
+            feedback.tags = ["source": "launcher"]
+            feedback.message = SentryMessage(formatted: "attachment test")
+            let id = reporter.send(feedback, key: "attachment",
+                                   prepared: ReportFiles(bytes: ["fixture.txt": Data("attachment payload".utf8)]),
+                                   feedback: "Fixture description")
+            precondition(id != nil)
+        }
+        reporter.beginLaunch(offline: true)
+        reporter.waitForLobby()
+        let ready = directory.appendingPathComponent("macos-lobby-ready")
+        try! Data("stale".utf8).write(to: ready)
+        reporter.pollLobby(running: true)
+        precondition(reporter.launch?.finished == false)
+        try! FileManager.default.moveItem(at: directory.appendingPathComponent("macos-launch-request"), to: ready)
+        reporter.pollLobby(running: true)
+        reporter.pollLobby(running: true)
+        precondition(reporter.launch?.finished == true)
+        reporter.pollLobby(running: false)
+        await flush()
+        precondition(ReportTransport.payloads.filter { $0.contains("transport verification") }.count == 1)
+        precondition(ReportTransport.payloads.filter { $0.contains("attachment payload") }.count == 1)
+        precondition(contains("Fixture description") && contains("associated_event_id"))
+        precondition(contains("chobby.load") && contains("game.launch.attempt") && contains("game.launch.ready"))
+        try! "MacReportLogs = 1\nMacReportConfiguration = 1\nMacAutomaticErrorReporting = 0\n".write(to: config, atomically: true, encoding: .utf8)
         let saved = reporter.attachmentDefaults()
         precondition(saved == Set(["Logs", "Configuration"]))
         let now = Date()
@@ -133,24 +213,38 @@ struct CrashReportChecks {
         precondition(reporter.attachmentDefaults() == saved, "Manual selection must not mutate settings")
         reporter.recordLauncherError(.startGame)
         reporter.queue.sync {}
-        precondition(ReportTransport.requests == 2, "Launcher errors are opt-in too")
+        await flush()
+        precondition(!contains(CrashReporting.LauncherError.startGame.rawValue))
         write(0)
         reporter.recordLauncherError(.startGame)
         reporter.queue.sync {}
-        let launcherEnvelope = String(data: ReportTransport.bodies.last!, encoding: .utf8)!
-        precondition(ReportTransport.requests == 3 && launcherEnvelope.contains("\"launcher\""))
+        await flush()
+        let launcherEnvelope = ReportTransport.payloads.first { $0.contains("start Zero-K") }!
         precondition(!launcherEnvelope.contains("match-123") && !launcherEnvelope.contains("Test map"))
         let log = directory.appendingPathComponent("infolog.txt")
+        let logFolder = directory.appendingPathComponent("log")
+        try! FileManager.default.createDirectory(at: logFolder, withIntermediateDirectories: true)
+        let large = logFolder.appendingPathComponent("engine-launch.log")
+        let small = logFolder.appendingPathComponent("launcher.log")
+        try! Data(count: 20_000_000).write(to: log)
+        try! Data(count: 15_000_001).write(to: large)
+        try! Data(count: 15_000_000).write(to: small)
+        let limited = reporter.reportFiles(["Logs"], incident: Date())
+        precondition(limited.bytes.values.reduce(0) { $0 + $1.count } == 35_000_000)
+        precondition(limited.bytes["log-engine-launch.log"] == nil)
+        try! FileManager.default.removeItem(at: large)
+        try! FileManager.default.removeItem(at: small)
         try! "[MacEGLBridge] eglInitialize failed: stale session\n".write(to: log, atomically: true, encoding: .utf8)
         reporter.gameWillLaunch()
         reporter.scan()
         reporter.queue.sync {}
-        precondition(ReportTransport.requests == 3, "Launching a game must not replay older logs")
+        await flush()
+        precondition(!contains("eglInitialize failed"))
         try! "[f=900] [MacEGLBridge] eglInitialize failed: private text\n".write(to: log, atomically: true, encoding: .utf8)
         reporter.scan()
         reporter.queue.sync {}
-        let gameEnvelope = String(data: ReportTransport.bodies.last!, encoding: .utf8)!
-        precondition(ReportTransport.requests == 4 && gameEnvelope.contains("\"game\""))
+        await flush()
+        let gameEnvelope = ReportTransport.payloads.first { $0.contains("eglInitialize failed") }!
         precondition(!gameEnvelope.contains("private text") && !gameEnvelope.contains("game_seconds") && !gameEnvelope.contains("match-123"))
         let clean = CrashReporting.sanitizedConfiguration(["Password": "private-secret", "token": "private-secret", "MacHDR": "1", "nested": ["username": "private-name"]]) as! [String: Any]
         precondition(clean["Password"] == nil && clean["token"] == nil && clean["MacHDR"] as? String == "1")
@@ -158,24 +252,77 @@ struct CrashReportChecks {
         escaping["replay"] = "../outside.sdfz"
         try! JSONSerialization.data(withJSONObject: escaping).write(to: directory.appendingPathComponent("macos-report-game.json"))
         precondition(reporter.reportFiles(Set(["Replay"]), incident: now).bytes.isEmpty)
-        let withoutMatch = reporter.issueURL(id: nil, notes: "")
-        precondition(!withoutMatch.absoluteString.contains("match-123"))
-        let url = reporter.issueURL(id: "test-event-id", notes: "replay.sdfz", match: selected.match)
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
-        precondition(query.first { $0.name == "template" }?.value == "bug-report.yml")
-        precondition(query.first { $0.name == "environment" }!.value!.contains("Test mod"))
-        precondition(query.first { $0.name == "files" }!.value!.contains("test-event-id"))
-        if CommandLine.arguments.contains("--live-sentry") {
-            write(0)
-            let live = CrashReporting(data: directory, defaults: defaults)
-            _ = live.queue.sync {
-                live.send(["message": "ZkMacOS attachment verification", "level": "error",
-                           "environment": "development", "tags": ["verification": "synthetic-transport-test"]], key: "live-verification",
-                          prepared: ReportFiles(bytes: ["verification.txt": Data("Synthetic attachment verification".utf8)]))
-            }
-            precondition((defaults.stringArray(forKey: "MacOSReportedIncidents") ?? []).contains("live-verification"))
-            print("Sentry accepted the explicitly marked synthetic verification event")
+        _ = reporter.queue.sync { reporter.send(event, key: "historical", selection: []) }
+        await flush()
+        precondition(contains("MacOSPortCrash") && contains("MacEGLBridge::Init"))
+        for secret in ["private-user", "private-name", "private-chat", "private text", "/Applications/",
+                       "/Users/", "\"arch\"", "arm64", "processor_count", "screen_width", "device.name"] {
+            precondition(!contains(secret), "Unexpected SDK field \(secret)")
         }
-        print("Crash attribution, launcher and game consent, privacy, and transport checks passed")
+        let beforePause = ReportTransport.payloads.count
+        await reporter.networkChanged(constrained: true)
+        precondition(!SentrySDK.isEnabled && reporter.session == nil)
+        reporter.beginLaunch(offline: true)
+        precondition(reporter.launch == nil)
+        try? await Task.sleep(for: .milliseconds(300))
+        precondition(ReportTransport.payloads.count == beforePause)
+        await reporter.networkChanged(constrained: false)
+        precondition(SentrySDK.isEnabled && reporter.isActive)
+        // Simulate an unrestricted path where startup did not complete.
+        // A second unrestricted update must retry without a Low Data Mode toggle.
+        reporter.closeSDK()
+        precondition(reporter.lowDataMode == false && !reporter.isActive)
+        await reporter.networkChanged(constrained: false)
+        precondition(SentrySDK.isEnabled && reporter.isActive)
+        let resumedSession = reporter.session
+        await reporter.networkChanged(constrained: false)
+        precondition(reporter.session === resumedSession)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        await flush()
+        precondition(ReportTransport.payloads.dropFirst(beforePause).contains { $0.contains("\"did\"") })
+        reporter.closeSDK()
+        try! "MacAutomaticErrorReporting = 0\nMacAutomaticCrashReporting = 0".write(to: config, atomically: true, encoding: .utf8)
+        let minimal = makeReporter()
+        await minimal.networkChanged(constrained: false, sampleRate: 0)
+        precondition(minimal.isActive && !minimal.automatic("MacAutomaticErrorReporting") && !minimal.automatic("MacAutomaticCrashReporting"))
+        let second = try! Data(contentsOf: minimal.cache.appendingPathComponent("INSTALLATION"))
+        precondition(identifier == second)
+        minimal.beginLaunch(offline: false)
+        minimal.finishLaunch("blocked")
+        minimal.captureBlock(component: "engine", required: "2026.12.01")
+        minimal.captureBlock(component: "engine", required: "2026.12.01")
+        await flush()
+        minimal.queue.sync {}
+        let alerts = ReportTransport.payloads.filter { $0.contains("Online Play blocked") }
+        precondition(alerts.count == 1 && !alerts[0].contains("\"device\"") && !alerts[0].contains("attachment payload"))
+        precondition(ReportTransport.payloads.contains { $0.contains("game.launch.outcome") && $0.contains("blocked") })
+        precondition(!alerts[0].contains("user_id") && !alerts[0].contains("\"did\""))
+        ReportTransport.offline.withLock { $0 = true }
+        let pending = Event(level: .info)
+        pending.tags = ["source": "launcher"]
+        pending.message = SentryMessage(formatted: "withdrawn fixture")
+        _ = minimal.queue.sync { minimal.send(pending, key: "withdrawn", prepared: ReportFiles()) }
+        await flush()
+        precondition(contains("withdrawn fixture"))
+        defaults.set(10, forKey: "MacOSReportCount")
+        precondition(!minimal.reserveReport())
+        write(1)
+        let count = ReportTransport.payloads.count
+        minimal.stop()
+        await minimal.networkChanged(constrained: true)
+        await minimal.networkChanged(constrained: false)
+        try? await Task.sleep(for: .milliseconds(300))
+        precondition(!SentrySDK.isEnabled && ReportTransport.payloads.count == count)
+        precondition(!FileManager.default.fileExists(atPath: minimal.cache.path))
+        let attempts = ReportTransport.payloads.filter { $0.contains("withdrawn fixture") }.count
+        ReportTransport.offline.withLock { $0 = false }
+        write(0)
+        let resumed = makeReporter()
+        await resumed.monitorNetwork {}
+        precondition(resumed.lowDataMode != nil)
+        if resumed.isActive { await flush() }
+        precondition(ReportTransport.payloads.filter { $0.contains("withdrawn fixture") }.count == attempts)
+        resumed.stop()
+        print("Release SDK sessions, feedback, reports, launch metrics, traces, alerts, privacy and opt-out passed")
     }
 }

@@ -36,5 +36,12 @@
     "extract": "sparkle-2.10.1",
     "kind": "tar-root",
     "sha256": "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
+  },
+  "sentry": {
+    "url": "https://github.com/getsentry/sentry-cocoa/releases/download/9.38.0/Sentry.xcframework.zip",
+    "file": "Sentry-9.38.0.zip",
+    "extract": "sentry-9.38.0",
+    "kind": "xcframework",
+    "sha256": "5a51d17271388c526f151f7e6f7ec488a3675986c6e8913dd6823df62f47e93b"
   }
 }

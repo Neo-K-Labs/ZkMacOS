@@ -7,15 +7,36 @@ struct TelemetrySettingsView: View {
 
     var body: some View {
         Form {
+            Section("Privacy") {
+                telemetryToggle(.disableTelemetry, "Completely disable telemetry",
+                                "Stops Sentry, including usage statistics, alerts and bug reports. Quit the game before changing this setting.")
+                if !CrashReporting.releaseBuild {
+                    Text("Development and self-compiled builds never start Sentry.")
+                } else if !disabled && launcher.lowDataMode {
+                    Text("Telemetry is paused for Low Data Mode. It resumes automatically when the network allows it.")
+                } else if !disabled && !launcher.reportingAvailable {
+                    Text("Sentry is inactive. Only verified public GitHub releases can send telemetry. Verification retries on network changes and the next launch.")
+                }
+                DisclosureGroup("Usage and performance") {
+                    Text("Sentry counts launcher visits using a random installation ID. It receives versions, session status, timings and launch outcomes, including basic chip, memory and macOS groups. A launch succeeds when the Chobby lobby loads.")
+                    Text("Confirmed compatibility blocks on the latest stable release are reported even when automatic errors are off. These measurements do not include your account, chat or gameplay.")
+                    Text("Technical reports include your Mac model, chip, memory and macOS version. Sentry receives your connection IP.")
+                }
+                .font(.callout)
+            }
+
             Section("Automatic Reports") {
                 telemetryToggle(.automaticCrashReports, "Automatically report crashes",
                                 "Sends crash reports attributed to the launcher or the macOS game port. Turn this off to review a crash report before sending it.")
                 telemetryToggle(.automaticErrorReports, "Automatically report errors",
-                                "Sends recognized errors from the launcher and the macOS game port. Off by default.")
+                                "Sends recognized launcher and port errors, plus Apple diagnostics for hangs, high CPU use and disk writes. Restart to activate newly enabled Apple diagnostics.")
             }
             .disabled(disabled)
 
             Section("Optional Game Attachments") {
+                Text("Selected files may be sent automatically with game reports. Logs, replays, screenshots and settings can reveal names, chat or other private details.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Toggle("Include replay and game timestamp", isOn: preference(.reportReplay))
                     .disabled(!launcher.canEditGameSetting(.reportReplay))
                 Toggle("Include full logs", isOn: preference(.reportLogs))
@@ -27,26 +48,14 @@ struct TelemetrySettingsView: View {
             }
             .disabled(disabled)
 
-            Section("Privacy") {
-                telemetryToggle(.disableTelemetry, "Completely disable telemetry",
-                                "Turns off all reports to Sentry. Quit Zero-K before changing this setting.")
-                Text("ZkMacOS sends technical diagnostics to Sentry to help fix crashes and errors. Optional game files can contain player names, chat, and map markings. ZkMacOS does not collect routine usage analytics.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if !CrashReporting.releaseBuild {
-                    Text("Development builds save your preferences locally. Sentry uploads are available in production builds.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
             Section {
                 if let error = launcher.gameSettingsError {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Button("Report a Bug…", action: launcher.reportBug)
+                Button("Report a Bug to Sentry…", action: launcher.reportBug)
+                    .disabled(disabled || !launcher.reportingAvailable)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }

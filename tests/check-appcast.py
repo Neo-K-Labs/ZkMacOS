@@ -1,6 +1,7 @@
 """Exercise real Sparkle signatures and GitHub feed metadata with disposable keys."""
 from pathlib import Path
 import base64
+import hashlib
 import importlib.util
 import plistlib
 import subprocess
@@ -33,6 +34,8 @@ class AppcastChecks(unittest.TestCase):
         self.plist = self.directory / 'Zero-K.app/Contents/Info.plist'
         self.plist.parent.mkdir(parents=True)
         self.plist.write_bytes(plistlib.dumps(self.info))
+        (self.plist.parent / 'MacOS').mkdir()
+        (self.plist.parent / 'MacOS/Zero-K').write_bytes(b'fixture launcher')
         (self.directory / appcast.ASSET).write_bytes(b'Disposable update fixture')
         self.tool = root / '.cache/sparkle-2.10.1/bin/sign_update'
 
@@ -44,6 +47,7 @@ class AppcastChecks(unittest.TestCase):
         item = ET.parse(feed).find('channel/item')
         self.assertEqual(item.find('{' + appcast.SPARKLE + '}version').text, '123')
         self.assertEqual(item.find('{' + appcast.SPARKLE + '}minimumSystemVersion').text, '26.0')
+        self.assertEqual(item.findtext('launcherSHA256'), hashlib.sha256(b'fixture launcher').hexdigest())
         enclosure = item.find('enclosure')
         self.assertEqual(enclosure.get('url'), 'https://github.com/Neo-K-Labs/ZkMacOS/releases/download/202610.28.0/' + appcast.ASSET)
         dmg = (self.directory / appcast.ASSET).read_bytes()

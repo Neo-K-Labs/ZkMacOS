@@ -87,10 +87,47 @@ nonisolated enum UpdateChannel: String {
         }
     }
 
+    // Fetch the exact tag anonymously so a draft or local packaging run cannot
+    // activate reporting. Verify cached proof against the running binary on every launch.
+    static func publishedRelease(latest: Bool = false) async -> Bool {
+        let bundle = Bundle.main
+        guard let url = bundle.executableURL,
+              let tag = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              tag.wholeMatch(of: #/[0-9]{6}\.[0-9]{2}\.[0-9]+/#) != nil,
+              let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              let number = Int(build), number > 0,
+              let encoded = bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              let raw = Data(base64Encoded: encoded),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
+              let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let cache = "MacOSPublishedAppcast"
+        if !latest, let proof = UserDefaults.standard.data(forKey: cache),
+           signedBuild(proof, key: key, tag: tag, launcher: digest) == number { return true }
+        let config = URLSessionConfiguration.ephemeral
+        config.allowsConstrainedNetworkAccess = false
+        config.timeoutIntervalForResource = 5
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let feed = latest ? stableFeed : URL(string: "\(releases)/download/\(tag)/appcast.xml")!
+        var request = URLRequest(url: feed)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        guard let (proof, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme == "https",
+              !latest || (Int(http.value(forHTTPHeaderField: "Age") ?? "0") ?? 0) < 60,
+              signedBuild(proof, key: key, tag: tag, launcher: digest) == number else { return false }
+        UserDefaults.standard.set(proof, forKey: cache)
+        return true
+    }
+
     // Preflight only the single-item format produced by scripts/generate-appcast.py
     // and Sparkle 2.10 sign_update. Sparkle independently fetches and verifies the
     // selected feed and archive. Never merge or rewrite either signed document.
-    private static func signedBuild(_ data: Data, key: Curve25519.Signing.PublicKey, tag: String?) -> Int? {
+    static func signedBuild(_ data: Data, key: Curve25519.Signing.PublicKey, tag: String?, launcher: String? = nil) -> Int? {
         guard data.count <= 256_000,
               let marker = data.range(of: Data("<!-- sparkle-signatures:\n".utf8), options: .backwards),
               let trailer = String(data: data[marker.upperBound...], encoding: .utf8),
@@ -108,6 +145,7 @@ nonisolated enum UpdateChannel: String {
         }
         guard let version = value("version"), let build = Int(version), build > 0,
               String(build) == version else { return nil }
+        if let launcher, item.elements(forName: "launcherSHA256").first?.stringValue != launcher { return nil }
         if let tag {
             guard value("shortVersionString") == tag,
                   let enclosure = item.elements(forName: "enclosure").first,

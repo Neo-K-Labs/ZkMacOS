@@ -1,0 +1,25 @@
+--- gui_replay_handler.lua
++++ gui_replay_handler.lua
+@@ -235,6 +235,7 @@
+ 	local PartialAddReplays, moreButton
+ 
+ 	local function AddReplays()
++		local start = WG.MacLaunchToken and Spring.GetTimer()
+ 		local replays = VFS.DirList("demos")
+ 		table.sort(replays, RawReplaySort)
+ 		Spring.Utilities.TableEcho(replays, "replaysList")
+@@ -256,6 +257,14 @@
+ 		end
+ 
+ 		PartialAddReplays()
++		if start and Spring.GetConfigInt("MacDisableAllTelemetry", 0) == 0 then
++			local timing = io.open("macos-replay-time.tmp", "w")
++			if timing then
++				timing:write(WG.MacLaunchToken, " ", tostring(Spring.DiffTimers(Spring.GetTimer(), start)))
++				timing:close()
++				os.rename("macos-replay-time.tmp", "macos-replay-time")
++			end
++		end
+ 	end
+ 
+ 	-------------------------

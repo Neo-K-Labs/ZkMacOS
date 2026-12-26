@@ -128,12 +128,8 @@ jobs:
           luajit tests/check-gpu-sharing-settings.lua
           uv run --no-project --python python3 python tests/check-cask.py
           uv run --no-project --python python3 python tests/check-release-version.py
-          swiftc -D UPDATE_CHECK_TESTS -D ZKMACOS_PACKAGED -D ZKMACOS_RELEASE \
-            -framework AppKit -F .cache/sparkle-2.10.1 -framework Sparkle \
-            -Xlinker -rpath -Xlinker "$PWD/.cache/sparkle-2.10.1" \
-            app/main.swift app/Launcher/ZkMacOS/{GameFiles,GraphicalLauncher,DeveloperShortcut,UpdateChannel,ZeroKCompatibility,CrashReporting}.swift \
-            tests/check-updates.swift -o build/check-updates
-          build/check-updates
+          luajit tests/check-reporting-settings.lua
+          bash tests/check-launcher.sh
           uv run --no-project --python python3 --with cryptography==46.0.3 python tests/check-appcast.py
           uv run --no-project --python python3 --with cryptography==46.0.3 --with rich==14.2.0 python tests/check-local-release.py
       - name: Build the styled DMG without Finder automation
@@ -155,6 +151,12 @@ jobs:
           cp dist/Zero-K.app/Contents/Resources/native-dependencies.json dist/
           cp dist/Zero-K.app/Contents/Resources/client-build.json dist/
           cp build/logs/app-audit.json dist/
+      - name: Keep matching symbols separate from public downloads
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: debug-symbols-${{ steps.version.outputs.tag }}
+          path: build/symbols/
+          if-no-files-found: error
       - name: Upload release artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -175,6 +177,8 @@ jobs:
           Unofficial, experimental Zero-K client for Apple Silicon Macs running macOS 26 or newer.
 
           Download the DMG and drag `Zero-K.app` into `Applications`; see the [installation guide](https://github.com/Neo-K-Labs/ZkMacOS/wiki/Installation) for macOS approval and optional Homebrew installation.
+
+          This release adds Sentry usage and launch timings. Automatic crash and error reports default to on. Saved choices are preserved. See Settings → Telemetry or the [privacy guide](https://github.com/Neo-K-Labs/ZkMacOS/blob/main/TELEMETRY.md).
           EOF
           printf '\nSource commit: %s\n' "$GITHUB_SHA" >> build/release-notes.md
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

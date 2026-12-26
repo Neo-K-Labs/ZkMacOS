@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import subprocess
 import tarfile
 import urllib.request
 from zipfile import ZipFile
@@ -21,6 +22,10 @@ for item in json.loads((root / 'assets.lock.json').read_text()).values():
         continue
     destination = cache / item['extract']
     if destination.exists():
+        continue
+    if item['kind'] == 'xcframework':
+        # Preserve macOS framework symlinks. ZipFile.extractall turns them into text files.
+        subprocess.run(['ditto', '-x', '-k', archive, destination], check=True)
         continue
     destination.mkdir()
     if item['kind'] == 'zip':

@@ -18,7 +18,11 @@ final class DirectEngineDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        reporting?.scan(allowPrompt: true)
+        Task {
+            await reporting?.monitorNetwork { [weak self] in
+                self?.reporting?.scan(allowPrompt: true)
+            }
+        }
         reportTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -27,6 +31,11 @@ final class DirectEngineDelegate: NSObject, NSApplicationDelegate {
                 if reportTicks % 30 == 0 { reporting?.scan() }
             }
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        reporting?.networkTask?.cancel()
+        reporting?.closeSDK()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

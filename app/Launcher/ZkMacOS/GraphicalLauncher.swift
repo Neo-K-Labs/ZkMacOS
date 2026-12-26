@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+@preconcurrency import Sentry
 import IOKit.ps
 import Network
 import SwiftUI
@@ -98,17 +99,23 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     private var recoveryTimer: Timer?
     private var reportTimer: Timer?
     private var reporting: CrashReporting?
+    @Published private(set) var lowDataMode = false
+    @Published private(set) var reportingAvailable = false
+    private var startupTrace: (any Sentry.Span)?
+    private var updateTrace: (any Sentry.Span)?
+    private var settingTraces: [GameFiles.GameSetting: any Sentry.Span] = [:]
+    private var reportingTask: Task<Void, Never>?
     private var pendingInstall: (() -> Void)?
-    private let fetchRequirements: @Sendable (String) async throws -> ZeroKCompatibility.Requirements
+    private let fetchRequirements: (@Sendable (String) async throws -> ZeroKCompatibility.Requirements)?
     private let preferences: UserDefaults
     private let isOnBattery: @MainActor () -> Bool
     private let terminateLauncher: @MainActor () -> Void
 
     override convenience init() {
-        self.init(fetchRequirements: { try await ZeroKCompatibility.fetchRequirements(chobbyRevision: $0) })
+        self.init(fetchRequirements: nil)
     }
 
-    init(fetchRequirements: @escaping @Sendable (String) async throws -> ZeroKCompatibility.Requirements,
+    init(fetchRequirements: (@Sendable (String) async throws -> ZeroKCompatibility.Requirements)?,
          preferences: UserDefaults = .standard,
          isOnBattery: @escaping @MainActor () -> Bool = {
              guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -200,10 +207,11 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         umask(0o077)
+        startReporting()
         refreshGameState()
         network.pathUpdateHandler = { [weak self] path in
             guard path.status == .unsatisfied else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.compatibility == .ready else { return }
                 self.lastCompatibleCheck = nil
                 self.compatibility = .unverified
@@ -236,11 +244,16 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         #if ZKMACOS_PACKAGED
         startupUpdateMessage = nil
         #endif
-        startReporting()
+
         reportTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             DispatchQueue.main.async { self?.reporting?.scan() }
         }
-        Task { await handleStartup() }
+        Task {
+            await reportingTask?.value
+            startupTrace?.finish(status: .ok)
+            startupTrace = nil
+            await handleStartup()
+        }
     }
 
     #if ZKMACOS_PACKAGED
@@ -303,16 +316,58 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     }
 
     private func startReporting(discardEarlierReports: Bool = false) {
-        reporting?.stop()
+        if let reporting {
+            if !reporting.uploadsAllowed || (reporting.lowDataMode == false && !reporting.isActive) {
+                reportingTask?.cancel()
+                reporting.stop()
+                self.reporting = nil
+                reportingAvailable = false
+                startupTrace = nil
+                updateTrace = nil
+            } else {
+                if discardEarlierReports { reporting.resumeScanning() }
+                return
+            }
+        }
         let profile = game ?? GameFiles(bundle: .main)
         let reporter = CrashReporting(data: profile.data, bundle: Bundle.main.bundleURL, defaults: preferences,
                                       discardEarlierReports: discardEarlierReports)
         reporting = reporter
-        reporter.scan(allowPrompt: true)
+        guard !reporter.disabled else { return }
+        let start = Date()
+        reportingTask = Task { [weak self, reporter] in
+            await reporter.monitorNetwork { [weak self, weak reporter] in
+                guard let self, let reporter, self.reporting === reporter else { return }
+                self.lowDataMode = reporter.lowDataMode == true
+                self.loadGameSettings()
+                guard reporter.isActive else {
+                    self.reportingAvailable = false
+                    self.startupTrace = nil
+                    self.updateTrace = nil
+                    self.settingTraces.removeAll()
+                    return
+                }
+                guard !self.reportingAvailable else { return }
+                self.reportingAvailable = true
+                if !self.handledStartup {
+                    self.startupTrace = reporter.trace("launcher.start")
+                    self.startupTrace?.startTimestamp = start
+                }
+                reporter.scan(allowPrompt: true)
+            }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        startupTrace?.finish(status: .cancelled)
+        updateTrace?.finish(status: .cancelled)
+        for span in settingTraces.values { span.finish(status: .cancelled) }
+        reportingTask?.cancel()
+        reporting?.networkTask?.cancel()
+        reporting?.closeSDK()
     }
 
     func reportBug() {
-        if reporting == nil { startReporting() }
         reporting?.reportBug()
     }
 
@@ -371,6 +426,15 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     @discardableResult
     func checkCompatibility() async -> Bool {
         guard compatibility != .checking else { return false }
+        let start = Date()
+        let parent = launching ? reporting?.launch?.span : nil
+        let span = parent?.startChild(operation: "compatibility.check") ?? reporting?.trace("compatibility.check")
+        var result = "unavailable"
+        defer {
+            span?.setTag(value: result, key: "outcome")
+            span?.finish(status: result == "cancelled" ? .cancelled : result == "unavailable" ? .unavailable : .ok)
+            reporting?.duration("compatibility.duration", since: start, outcome: result)
+        }
         lastCompatibleCheck = nil
         guard let game else {
             #if ZKMACOS_PACKAGED
@@ -382,6 +446,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             return false
         }
         guard checksEnabled else {
+            result = "bypassed"
             compatibility = .bypassed
             setRecoverySchedule(active: false)
             return true
@@ -395,15 +460,24 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         let generation = compatibilityGeneration
         compatibility = .checking
         do {
-            let latest = try await fetchRequirements(baseline.chobby.upstreamBase)
-            guard generation == compatibilityGeneration else { return false }
+            let latest: ZeroKCompatibility.Requirements
+            if let fetchRequirements {
+                latest = try await fetchRequirements(baseline.chobby.upstreamBase)
+            } else {
+                latest = try await ZeroKCompatibility.fetchRequirements(chobbyRevision: baseline.chobby.upstreamBase, span: span)
+            }
+            guard generation == compatibilityGeneration else { result = "cancelled"; return false }
             let mismatches = baseline.mismatches(with: latest)
             compatibility = mismatches.isEmpty ? .ready : .outdated(mismatches)
+            result = mismatches.isEmpty ? "ready" : "blocked"
             if mismatches.isEmpty { lastCompatibleCheck = .now }
+            else if updateChannel == .stable {
+                reporting?.reportCompatibility(baseline.confirmedBlocks(latest))
+            }
             setRecoverySchedule(active: !mismatches.isEmpty)
             return mismatches.isEmpty
         } catch {
-            guard generation == compatibilityGeneration else { return false }
+            guard generation == compatibilityGeneration else { result = "cancelled"; return false }
             compatibility = .unverified
             setRecoverySchedule(active: true)
             return false
@@ -439,27 +513,48 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         guard !gameRunning else { return false }
 
         launching = true
+        reporting?.beginLaunch(offline: offline)
+        let trace = reporting?.launch?.span
+        var outcome: String? = "cancelled"
         defer {
+            if let outcome { reporting?.finishLaunch(outcome) }
             launching = false
             refreshGameState()
         }
         if offline {
             guard canPlay else { return false }
         } else if lastCompatibleCheck.map({ $0.duration(to: .now) < .seconds(30) }) != true {
-            guard await checkCompatibility() else { return false }
+            guard await checkCompatibility() else {
+                outcome = compatibility == .unverified ? "unverified" : "blocked"
+                return false
+            }
+        } else {
+            trace?.setData(value: true, key: "compatibility.cached")
         }
         guard let game, !installingUpdate else { return false }
         guard try acknowledgeStartupNotices(for: game) else { return false }
-        try game.prepare()
-        if let localWidget = try game.migrateAnnouncementWidget(), !showedAnnouncementOverrideWarning {
-            showAnnouncementOverrideWarning(localWidget)
+        outcome = "preparation"
+        let preparation = trace?.startChild(operation: "files.prepare")
+        do {
+            try game.prepare()
+            if let localWidget = try game.migrateAnnouncementWidget(), !showedAnnouncementOverrideWarning {
+                showAnnouncementOverrideWarning(localWidget)
+            }
+            try game.migrateMapCacheLimit()
+            try game.clearStreamedMaps()
+            preparation?.finish(status: .ok)
+        } catch {
+            preparation?.finish(status: .internalError)
+            throw error
         }
-        try game.migrateMapCacheLimit()
-        try game.clearStreamedMaps()
+        outcome = "cancelled"
         if isOnBattery() { showBatteryWarning() }
 
         let steamLogin = !offline && enabled(.steamLogin)
+        let steamStep = steamLogin && enabled(.startSteam) ? trace?.startChild(operation: "steam.start") : nil
         let steam = steamLogin && enabled(.startSteam) ? await startSteamIfNeeded() : nil
+        steamStep?.setData(value: steam != nil, key: "started")
+        steamStep?.finish(status: .ok)
         guard !installingUpdate else {
             closeSteamIfRequested(steam)
             return false
@@ -479,15 +574,22 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             launchEnvironment["ZEROK_AUTOMATIC_UPDATE_CHECKS"] = automaticChecks ? "1" : "0"
         }
         #endif
+        outcome = "process"
         reporting?.gameWillLaunch()
+        let spawn = trace?.startChild(operation: "process.start")
         do {
             let (child, output) = try game.makeProcess(engineOnly: false, extraEnvironment: launchEnvironment)
+            reporting?.waitForLobby()
             try game.start(child, output: output, engineOnly: false)
+            spawn?.setData(value: child.executableURL == game.engine, key: "fallback")
+            spawn?.finish(status: .ok)
+            outcome = nil
             // Keep the warning visible for the game that actually skipped checks.
             if !offline { skipNextLaunch = false }
             process = child
             startedSteam = steam
         } catch {
+            spawn?.finish(status: .internalError)
             closeSteamIfRequested(steam)
             throw error
         }
@@ -560,6 +662,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     }
 
     func killGame() throws {
+        reporting?.finishLaunch("cancelled")
         defer { refreshGameState() }
         guard let game else { return }
         if let process, process.isRunning {
@@ -590,7 +693,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         refreshGameState()
         guard !groups.isEmpty, canCleanGameFiles, let game,
               !groups.contains(.launcher) || canChangeChannel else { return false }
-        try game.resetSettings(groups)
+        try measure("settings.reset") { try game.resetSettings(groups) }
 
         if groups.contains(.launcher) {
             if showsDeveloperSettings { toggleDeveloperSettings() }
@@ -611,11 +714,14 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
             loadAnnouncements()
         }
         if groups.contains(.game) || groups.contains(.telemetry) {
+            for span in settingTraces.values { span.finish(status: .cancelled) }
+            settingTraces.removeAll()
             gameSettingRequests.removeAll()
             gameSettingsError = nil
             loadGameSettings()
         }
         if groups.contains(.telemetry) {
+            reporting?.updateCrashMode()
             startReporting(discardEarlierReports: true)
         }
         return true
@@ -637,7 +743,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     func setAnnouncement(_ setting: GameFiles.Announcement, enabled: Bool) {
         guard let game, !installingUpdate else { return }
         do {
-            try game.setAnnouncement(setting, enabled: enabled)
+            try measure("settings.announcement") { try game.setAnnouncement(setting, enabled: enabled) }
             loadAnnouncements()
         } catch {
             settingsError = error.localizedDescription
@@ -647,10 +753,22 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     func setAnnouncementWording(_ wording: GameFiles.AnnouncementWording) {
         guard let game, !installingUpdate else { return }
         do {
-            try game.setAnnouncementWording(wording)
+            try measure("settings.wording") { try game.setAnnouncementWording(wording) }
             loadAnnouncements()
         } catch {
             settingsError = error.localizedDescription
+        }
+    }
+
+    private func measure<T>(_ name: String, enabled: Bool = true, _ work: () throws -> T) rethrows -> T {
+        let span = enabled ? reporting?.trace(name) : nil
+        do {
+            let result = try work()
+            span?.finish(status: .ok)
+            return result
+        } catch {
+            span?.finish(status: .internalError)
+            throw error
         }
     }
 
@@ -658,7 +776,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         guard let game else { return }
         do {
             if !gameRunning && !launching && !installingUpdate { try game.migrateMapCacheLimit() }
-            let values = try game.gameSettings()
+            let values = try measure("settings.load", enabled: !gameRunning) { try game.gameSettings() }
             if values != gameValues { gameValues = values }
         } catch {
             gameSettingsError = error.localizedDescription
@@ -683,6 +801,7 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         if gameRunning {
             let request = UUID().uuidString
             gameSettingRequests[setting] = request
+            settingTraces[setting] = reporting?.trace("settings.apply")
             DistributedNotificationCenter.default().postNotificationName(
                 Notification.Name("org.zerok.macos.setDisplaySetting"), object: game.displaySettingsID,
                 userInfo: ["key": setting.rawValue, "value": value, "request": request], deliverImmediately: true
@@ -691,14 +810,18 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
                 try? await Task.sleep(for: .seconds(5))
                 guard let self, gameSettingRequests[setting] == request else { return }
                 gameSettingRequests[setting] = nil
+                settingTraces.removeValue(forKey: setting)?.finish(status: .deadlineExceeded)
                 loadGameSettings()
                 gameSettingsError = "Zero-K didn’t confirm the change. Try again when it finishes loading."
             }
         } else {
             do {
-                try game.setGameSetting(setting, value: value)
+                try measure("settings.save", enabled: setting != .disableTelemetry) {
+                    try game.setGameSetting(setting, value: value)
+                }
                 loadGameSettings()
                 if setting == .disableTelemetry { startReporting(discardEarlierReports: true) }
+                if setting == .automaticCrashReports { reporting?.updateCrashMode() }
             } catch {
                 gameSettingsError = error.localizedDescription
                 recordLauncherError(.saveSettings)
@@ -710,7 +833,9 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
         guard let request = notification.userInfo?["request"] as? String,
               let entry = gameSettingRequests.first(where: { $0.value == request }) else { return }
         gameSettingRequests[entry.key] = nil
+        settingTraces.removeValue(forKey: entry.key)?.finish(status: .ok)
         loadGameSettings()
+        if entry.key == .automaticCrashReports { reporting?.updateCrashMode() }
     }
 
     @objc func checkForUpdates() {
@@ -749,6 +874,10 @@ final class GraphicalLauncher: NSObject, NSApplicationDelegate, ObservableObject
     private func refreshGameState() {
         let wasRunning = gameRunning
         gameRunning = isGameProcessRunning()
+        if !launching {
+            let failed = process.map { !$0.isRunning && $0.terminationStatus != 0 } ?? false
+            reporting?.pollLobby(running: gameRunning, failed: failed)
+        }
         if gameRunning || (launching && pendingInstall != nil) {
             if gameRunning { loadGameSettings() }
             startGameTimer()
@@ -839,7 +968,8 @@ extension GraphicalLauncher: SPUUpdaterDelegate {
     }
 
     func feedURLString(for updater: SPUUpdater) -> String? {
-        (updateChannel == .stable ? UpdateChannel.stableFeed : feeds.url).absoluteString
+        if updateTrace == nil { updateTrace = reporting?.trace("updates.check") }
+        return (updateChannel == .stable ? UpdateChannel.stableFeed : feeds.url).absoluteString
     }
 
     func updater(_ updater: SPUUpdater, willScheduleUpdateCheckAfterDelay delay: TimeInterval) {
@@ -917,6 +1047,8 @@ extension GraphicalLauncher: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        updateTrace?.finish(status: error == nil ? .ok : .unavailable)
+        updateTrace = nil
         if error != nil, pendingInstall == nil { installingUpdate = false }
         if startupUpdateMessage != nil { finishStartingLauncher() }
     }
