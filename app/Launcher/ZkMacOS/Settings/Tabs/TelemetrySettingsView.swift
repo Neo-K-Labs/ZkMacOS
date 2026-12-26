@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TelemetrySettingsView: View {
     @EnvironmentObject private var launcher: GraphicalLauncher
+    @State private var showsUsage = false
 
     private var disabled: Bool { launcher.gameValue(.disableTelemetry) == 1 }
 
@@ -17,12 +18,36 @@ struct TelemetrySettingsView: View {
                 } else if !disabled && !launcher.reportingAvailable {
                     Text("Sentry is inactive. Only verified public GitHub releases can send telemetry. Verification retries on network changes and the next launch.")
                 }
-                DisclosureGroup("Usage and performance") {
-                    Text("Sentry counts launcher visits using a random installation ID. It receives versions, session status, timings and launch outcomes, including basic chip, memory and macOS groups. A launch succeeds when the Chobby lobby loads.")
-                    Text("Confirmed compatibility blocks on the latest stable release are reported even when automatic errors are off. These measurements do not include your account, chat or gameplay.")
-                    Text("Technical reports include your Mac model, chip, memory and macOS version. Sentry receives your connection IP.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        showsUsage.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.bold())
+                                .frame(width: 10)
+                                .rotationEffect(.degrees(showsUsage ? 90 : 0))
+                                .accessibilityHidden(true)
+                            Text("Usage and performance")
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(showsUsage ? "Expanded" : "Collapsed")
+
+                    if showsUsage {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Sentry counts launcher visits using a random installation ID. It receives versions, session status, timings and launch outcomes, including basic chip, memory and macOS groups. A launch succeeds when the Chobby lobby loads.")
+                            Text("Confirmed compatibility blocks on the latest stable release are reported even when automatic errors are off. These measurements do not include your account, chat or gameplay.")
+                            Text("Technical reports include your Mac model, chip, memory and macOS version. Sentry receives your connection IP.")
+                        }
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 16)
+                    }
                 }
-                .font(.callout)
             }
 
             Section("Automatic Reports") {
